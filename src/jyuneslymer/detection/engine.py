@@ -355,6 +355,11 @@ class DetectionEngine:
     def models_ready(self) -> bool:
         return self._bundle is not None
 
+    @property
+    def bundle(self) -> ModelBundle | None:
+        """The active (verified) models, or None in rules-only mode."""
+        return self._bundle
+
     def install_models(self, bundle: ModelBundle | None) -> None:
         """Swap the active models (``None`` = rules-only). Atomic for concurrent readers."""
         with self._lock:

@@ -43,7 +43,7 @@ import sklearn
 from sklearn.metrics import precision_recall_fscore_support
 
 from ..config import Settings
-from ..features import FEATURE_VERSION, build_matrix
+from ..features import FEATURE_VERSION, build_matrix, to_vector
 from ..models import AccessEvent, AttackType, Verdict
 from ..simulator import ATTACK_SCENARIOS, generate_dataset
 from ..simulator.traffic import _attack_start, default_attacks_per_type, simulate_normal
@@ -57,8 +57,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_ROUNDS = 3  # simulated training days
 DEFAULT_TRAIN_ATTACKS = 8  # attack sessions per type and training day
-DEFAULT_EVAL_ROUNDS = 3  # independent evaluation days
-DEFAULT_EVAL_ATTACKS = 8  # attack sessions per type and evaluation day
+DEFAULT_EVAL_ROUNDS = 4  # independent evaluation days
+DEFAULT_EVAL_ATTACKS = 5  # attack sessions per type and evaluation day (realistic density)
 MAX_ANOMALY_ROWS = 80_000  # benign rows used to fit the anomaly detector
 SEED_STRIDE = 1009
 EVAL_SEED_OFFSET = 100_003
@@ -244,20 +244,21 @@ def _evaluate(
         events, sessions = generate_sessions(seed, hours, users, attacks_per_type)
         eval_events += len(events)
 
-        X_eval, labels = build_matrix(events, window_seconds=window)
         engine = DetectionEngine(eval_settings)
         if not engine.load_models(model_dir):
             raise RuntimeError("freshly saved models failed verification")
-        bundle = engine._bundle  # noqa: SLF001 - same package; reuse the verified models
-        assert bundle is not None
-        proba = bundle.classifier.predict_proba(X_eval)
-        classes = [c.value for c in bundle.classifier.classes_]
-        y_true.extend(lbl.value for lbl in labels)
-        y_pred.extend(classes[i] for i in np.argmax(proba, axis=1))
-
         t = time.perf_counter()
         detections = engine.evaluate_many(events)
         replay_seconds += time.perf_counter() - t
+
+        # Classifier-only metrics on the very same feature vectors the engine computed.
+        bundle = engine.bundle
+        assert bundle is not None
+        X_eval = np.vstack([to_vector(d.features) for d in detections])
+        proba = bundle.classifier.predict_proba(X_eval)
+        classes = [c.value for c in bundle.classifier.classes_]
+        y_true.extend((ev.label or AttackType.NORMAL).value for ev in events)
+        y_pred.extend(classes[i] for i in np.argmax(proba, axis=1))
 
         last_attack: dict[str, float] = {}
         for ev, det in zip(events, detections, strict=True):

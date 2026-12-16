@@ -128,6 +128,9 @@ class RuleThresholds:
     ransom_overwrite_ratio: float = 0.7
     ransom_high_entropy_ratio: float = 0.9
     ransom_mean_entropy: float = 7.85
+    # Absolute-count path: robust when the victim's own earlier writes dilute the ratios.
+    ransom_burst_overwrites: int = 10  # high-entropy overwrites in the window
+    ransom_burst_overwrite_ratio: float = 0.4
     # exfiltration (bulk reads from a location that is new for the principal; the volume
     # and MEDIUM paths require a new *country*: services and people legitimately pick up
     # new IP addresses in their home country)
@@ -136,6 +139,8 @@ class RuleThresholds:
     exfil_new_location_objects_high: int = 30
     exfil_new_location_log_bytes_high: float = 20.5  # log1p(bytes) ~ 800 MB ...
     exfil_new_location_log_bytes_min_reads: int = 15  # ... spread over at least this many reads
+    exfil_min_log_bytes_per_object: float = 9.0  # ~8 KB per object: real downloads, not probes
+    exfil_max_failure_ratio: float = 0.25  # failing reads are probing (enumeration)
     # enumeration
     enum_lists_high: int = 30
     enum_lists_ratio: float = 0.3
@@ -143,6 +148,7 @@ class RuleThresholds:
     enum_failure_ratio: float = 0.25
     enum_ip_failures: int = 5
     enum_new_location_lists_medium: int = 10
+    enum_new_ip_failure_ratio: float = 0.1
     # credential misuse
     misuse_requires_off_hours: bool = True
 
@@ -238,7 +244,12 @@ class RuleEngine:
             and f.get("high_entropy_write_ratio", 0.0) >= t.ransom_high_entropy_ratio
             and mean_entropy >= t.ransom_mean_entropy
         )
-        if ransom_shape and overwrites >= t.ransom_overwrites_high:
+        he_overwrites = min(overwrites, c["high_entropy_writes_window"])
+        ransom_burst = (
+            he_overwrites >= t.ransom_burst_overwrites
+            and f.get("overwrite_ratio", 0.0) >= t.ransom_burst_overwrite_ratio
+        )
+        if ransom_burst or (ransom_shape and overwrites >= t.ransom_overwrites_high):
             hits.append(_hit("RAN-002", Severity.HIGH, AttackType.RANSOMWARE,
                              f"Ransomware pattern: {_n(overwrites)} objects read and "
                              f"overwritten with high-entropy data (mean {mean_entropy:.2f} "
@@ -253,7 +264,11 @@ class RuleEngine:
         reads = c["reads_window"]
         objects = f.get("distinct_objects_window", 0.0)
         log_out = f.get("log_bytes_out_window", 0.0)
-        if new_location:
+        downloading = (
+            c["log_bytes_per_object_window"] >= t.exfil_min_log_bytes_per_object
+            and f.get("failure_ratio", 0.0) < t.exfil_max_failure_ratio
+        )
+        if new_location and downloading:
             if (reads >= t.exfil_new_location_reads_high
                     and objects >= t.exfil_new_location_objects_high) or (
                     new_country and log_out >= t.exfil_new_location_log_bytes_high
@@ -283,7 +298,8 @@ class RuleEngine:
                 hits.append(_hit("ENU-003", Severity.HIGH, AttackType.ENUMERATION,
                                  f"Probing for objects: {_n(failures)} failed requests in the "
                                  f"window ({failure_ratio:.0%} of requests)"))
-            elif new_location and lists >= t.enum_new_location_lists_medium:
+            elif lists >= t.enum_new_location_lists_medium and (
+                    new_country or (new_ip and failure_ratio >= t.enum_new_ip_failure_ratio)):
                 hits.append(_hit("ENU-001", Severity.MEDIUM, AttackType.ENUMERATION,
                                  f"Listing activity from {where}: {_n(lists)} listings in the "
                                  "window"))

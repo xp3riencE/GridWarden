@@ -41,13 +41,66 @@ __all__ = ["AttackClassifier"]
 logger = logging.getLogger(__name__)
 
 
+class _CompiledBoosting:
+    """Low-latency single-row inference for a fitted ``HistGradientBoostingClassifier``.
+
+    sklearn evaluates each of the ``n_iter * n_classes`` trees with a separate Python call,
+    which costs ~10 ms per row. Here every tree is flattened into shared numpy arrays and
+    all trees are traversed at once. Built from sklearn's fitted tree structures (numeric
+    features only) and self-checked against ``predict_proba`` on probe rows; if anything
+    does not match, the caller falls back to sklearn.
+    """
+
+    def __init__(self, model: HistGradientBoostingClassifier) -> None:
+        predictors = model._predictors  # noqa: SLF001 - fitted tree structures
+        self.n_iter = len(predictors)
+        self.k = len(predictors[0])
+        feature, threshold, left, right, value, roots = [], [], [], [], [], []
+        offset = 0
+        depth = 0
+        for iteration in predictors:
+            for tree in iteration:
+                nodes = tree.nodes
+                if np.any(nodes["is_categorical"]):
+                    raise ValueError("categorical splits are not supported")
+                n = nodes.shape[0]
+                idx = np.arange(n) + offset
+                is_leaf = nodes["is_leaf"].astype(bool)
+                feature.append(np.where(is_leaf, 0, nodes["feature_idx"]).astype(np.intp))
+                threshold.append(nodes["num_threshold"].astype(np.float64))
+                left.append(np.where(is_leaf, idx, nodes["left"].astype(np.intp) + offset))
+                right.append(np.where(is_leaf, idx, nodes["right"].astype(np.intp) + offset))
+                value.append(np.where(is_leaf, nodes["value"], 0.0).astype(np.float64))
+                roots.append(offset)
+                depth = max(depth, int(nodes["depth"].max()))
+                offset += n
+        self.feature = np.concatenate(feature)
+        self.threshold = np.concatenate(threshold)
+        self.left = np.concatenate(left)
+        self.right = np.concatenate(right)
+        self.value = np.concatenate(value)
+        self.roots = np.asarray(roots, dtype=np.intp)
+        self.depth = depth
+        self.baseline = np.asarray(model._baseline_prediction, dtype=np.float64).reshape(1, -1)  # noqa: SLF001
+        self.loss = model._loss  # noqa: SLF001
+
+    def predict_proba_row(self, z: np.ndarray) -> np.ndarray:
+        """Class probabilities for one finite model-input row."""
+        cur = self.roots
+        for _ in range(self.depth):
+            go_left = z[self.feature[cur]] <= self.threshold[cur]
+            cur = np.where(go_left, self.left[cur], self.right[cur])
+        raw = self.baseline + self.value[cur].reshape(self.n_iter, self.k).sum(axis=0)
+        return np.asarray(self.loss.predict_proba(raw), dtype=np.float64)[0]
+
+
 class AttackClassifier:
     """Multi-class attack classifier over behavioural features."""
 
     def __init__(
         self,
-        max_iter: int = 250,
-        learning_rate: float = 0.1,
+        max_iter: int = 150,
+        learning_rate: float = 0.12,
         max_leaf_nodes: int = 31,
         min_samples_leaf: int = 40,
         l2_regularization: float = 1.0,
@@ -69,6 +122,8 @@ class AttackClassifier:
         self.classes_: list[AttackType] = []
         self.class_counts_: dict[str, int] = {}
         self._normal_index: int | None = None
+        self._compiled: _CompiledBoosting | None = None
+        self._probe: np.ndarray | None = None
 
     @property
     def fitted(self) -> bool:
@@ -103,6 +158,8 @@ class AttackClassifier:
             random_state=self.random_state,
         )
         self.model_.fit(Z, labels, sample_weight=weights)
+        self._probe = Z[:: max(1, Z.shape[0] // 64)][:64].copy()
+        self._compiled = self._compile(self._probe)
         self.classes_ = [AttackType(c) for c in self.model_.classes_]
         self.class_counts_ = dict(sorted(counts.items()))
         self._normal_index = (
@@ -121,11 +178,41 @@ class AttackClassifier:
         factor[benign & rare] = self.hard_negative_weight
         return factor
 
+    def _compile(self, probe: np.ndarray) -> _CompiledBoosting | None:
+        """Build the fast single-row path and verify it against sklearn on ``probe`` rows."""
+        assert self.model_ is not None
+        try:
+            compiled = _CompiledBoosting(self.model_)
+            expected = self.model_.predict_proba(probe)
+            got = np.vstack([compiled.predict_proba_row(row) for row in probe])
+        except (AttributeError, ValueError, TypeError, IndexError) as exc:
+            logger.warning("fast classifier path unavailable (%s); using sklearn", exc)
+            return None
+        if got.shape != expected.shape or not np.allclose(got, expected, atol=1e-9):
+            logger.warning("fast classifier path disagrees with sklearn; using sklearn")
+            return None
+        return compiled
+
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         """Class probabilities, columns ordered as :attr:`classes_`."""
         if self.model_ is None:
             raise RuntimeError("classifier is not fitted")
-        return self.model_.predict_proba(model_input(X))
+        Z = model_input(X)
+        if Z.shape[0] == 1 and self._compiled is not None:
+            return self._compiled.predict_proba_row(Z[0]).reshape(1, -1)
+        return self.model_.predict_proba(Z)
+
+    # The compiled path is derived data: rebuilt (and re-verified) after unpickling.
+    def __getstate__(self) -> dict[str, object]:
+        state = self.__dict__.copy()
+        state["_compiled"] = None
+        return state
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        self.__dict__.update(state)
+        probe = state.get("_probe")
+        if self.model_ is not None and isinstance(probe, np.ndarray):
+            self._compiled = self._compile(probe)
 
     def p_attack(self, proba: np.ndarray) -> np.ndarray:
         """Probability that each row is *any* attack (``1 - P(normal)``)."""
