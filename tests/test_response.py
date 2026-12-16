@@ -259,6 +259,23 @@ def test_block_anonymous_bans_only_ip(responder: Responder, db: Database) -> Non
     assert responder.check_access("anonymous", PUBLIC_IP) is not None
 
 
+@pytest.mark.parametrize("attack", [AttackType.BRUTE_FORCE, AttackType.CREDENTIAL_MISUSE])
+def test_failed_auth_never_bans_or_revokes_claimed_key(
+    responder: Responder, db: Database, attack: AttackType
+) -> None:
+    # An attacker who knows a victim's key id (not secret) sends wrong secrets: only the
+    # attacker's IP is banned; the victim's key keeps working.
+    record, _ = db.create_api_key("victim")
+    ev = event(record.key_id, action=Action.AUTH, success=False, bucket="")
+    alert = responder.respond(ev, detection(ev, Verdict.BLOCK, attack, 95))
+    assert alert is not None
+    assert alert.actions_taken == [f"banned IP {PUBLIC_IP} for 3600s"]
+    assert db.active_ban(BanKind.PRINCIPAL, record.key_id) is None
+    victim = db.get_api_key(record.key_id)
+    assert victim is not None and not victim.revoked
+    assert responder.check_access(record.key_id, "203.0.113.50") is None
+
+
 @pytest.mark.parametrize(
     "ip", ["127.0.0.1", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1", "127.8.9.1"]
 )
@@ -379,7 +396,7 @@ def test_failed_action_does_not_stop_others(
         raise RuntimeError("db hiccup")
 
     monkeypatch.setattr(db, "revoke_api_key", boom)
-    ev = event(key.key_id)
+    ev = event(key.key_id, action=Action.WRITE)
     alert = responder.respond(ev, detection(ev, Verdict.BLOCK, AttackType.RANSOMWARE, 99))
     assert alert is not None
     assert "key revocation failed" in alert.actions_taken
@@ -503,3 +520,31 @@ def test_webhook_notifier_rejects_bad_urls(url: str) -> None:
 
 def test_null_notifier() -> None:
     NullNotifier().notify(make_alert())
+
+
+def test_destructive_label_on_a_read_does_not_lock_bucket(
+    responder: Responder, db: Database
+) -> None:
+    # The classifier alone calls a READ "ransomware": contain the key, keep the bucket usable.
+    key, _ = db.create_api_key("reader")
+    ev = event(key.key_id, action=Action.READ)
+    alert = responder.respond(ev, detection(ev, Verdict.BLOCK, AttackType.RANSOMWARE, 97))
+    assert alert is not None
+    assert f"revoked API key {key.key_id}" in alert.actions_taken
+    assert db.is_bucket_locked("finance") is False
+
+
+def test_destructive_rule_on_a_read_locks_bucket(responder: Responder, db: Database) -> None:
+    key, _ = db.create_api_key("reader")
+    ev = event(key.key_id, action=Action.READ)
+    hit = RuleHit(
+        rule_id="RAN-002",
+        description="overwrites with ciphertext",
+        severity=Severity.CRITICAL,
+        attack_type=AttackType.RANSOMWARE,
+    )
+    det = detection(ev, Verdict.BLOCK, AttackType.RANSOMWARE, 97, rule_hits=[hit])
+    alert = responder.respond(ev, det)
+    assert alert is not None
+    assert "locked bucket finance (read-only)" in alert.actions_taken
+    assert db.is_bucket_locked("finance")

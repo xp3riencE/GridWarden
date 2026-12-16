@@ -202,9 +202,13 @@ class FeatureExtractor:
             iw.popleft()
 
         ps.total += 1
-        ps.ips[ev.source_ip] = ps.ips.get(ev.source_ip, 0) + 1
-        if ev.country is not None:
-            ps.countries[ev.country] = ps.countries.get(ev.country, 0) + 1
+        # A failed authentication only *claims* the principal: anyone who knows a key id
+        # could otherwise "pre-register" their location in the victim's profile with one
+        # bad request and later use a stolen secret from there without looking new.
+        if not (ev.action is Action.AUTH and not ev.success):
+            ps.ips[ev.source_ip] = ps.ips.get(ev.source_ip, 0) + 1
+            if ev.country is not None:
+                ps.countries[ev.country] = ps.countries.get(ev.country, 0) + 1
 
         # ---- aggregate the principal window
         n = len(win)

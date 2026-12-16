@@ -12,13 +12,20 @@ actions. Policy:
      lifted). Loopback and unspecified addresses are never banned (that would lock out the
      operator / a reverse proxy on the same host); the skip is logged.
   2. the principal (API key id) is banned for the same duration unless it is
-     ``"anonymous"``.
+     ``"anonymous"`` or *unverified*. A failed ``AUTH`` event carries the key id the client
+     claimed, not one it proved: banning (or revoking) that key would let anyone who knows a
+     key id - it is not secret - lock the legitimate holder out with a few bad requests.
+     The source IP ban contains the attacker instead.
   3. if ``settings.revoke_keys_on_block`` and the attack is a credential-compromise class
      (data exfiltration, ransomware, mass deletion, credential misuse) and the principal is
-     an existing API key, the key is revoked.
+     a verified, existing API key, the key is revoked.
   4. if ``settings.lock_bucket_on_destructive_attack`` and the attack is destructive
      (ransomware, mass deletion) and the event targets a bucket, the bucket is put into a
      read-only lockdown so no further writes/deletes succeed until an operator unlocks it.
+     A lockdown affects every writer of the bucket, so it also needs destructive *evidence*:
+     the blocked request is itself a write/delete, or a destructive rule fired. A read or
+     list that only the classifier calls "ransomware" is contained by the bans and the key
+     revocation instead.
 
   Every action taken is recorded as a short human-readable string in
   ``Alert.actions_taken``. Actions already in place (an active ban, a revoked key, a locked
@@ -44,6 +51,7 @@ from datetime import datetime, timedelta
 from jyuneslymer.config import Settings
 from jyuneslymer.models import (
     AccessEvent,
+    Action,
     Alert,
     AttackType,
     Ban,
@@ -92,6 +100,11 @@ def is_local_address(ip: str) -> bool:
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
         addr = addr.ipv4_mapped
     return addr.is_loopback or addr.is_unspecified
+
+
+def is_unverified_principal(event: AccessEvent) -> bool:
+    """True when the event's principal was claimed but not proven (failed authentication)."""
+    return event.action is Action.AUTH and not event.success
 
 
 def _format_ttl(ttl_seconds: int) -> str:
@@ -225,7 +238,7 @@ class Responder:
             ("IP ban", lambda: self._ban_ip(event, attack, now)),
             ("principal ban", lambda: self._ban_principal(event, attack, now)),
             ("key revocation", lambda: self._revoke_key(event, attack)),
-            ("bucket lockdown", lambda: self._lock_bucket(event, attack)),
+            ("bucket lockdown", lambda: self._lock_bucket(event, detection)),
         ]
         for name, step in steps:
             try:
@@ -269,12 +282,21 @@ class Responder:
         principal = event.principal
         if not principal or principal == ANONYMOUS:
             return None
+        if is_unverified_principal(event):
+            logger.info(
+                "not banning unverified principal %s (failed authentication, event %s)",
+                principal,
+                event.event_id,
+            )
+            return None
         if self._ban(BanKind.PRINCIPAL, principal, attack, now):
             return f"banned principal {principal} {_format_ttl(self.settings.ban_ttl_seconds)}"
         return None
 
     def _revoke_key(self, event: AccessEvent, attack: AttackType) -> str | None:
         if not self.settings.revoke_keys_on_block or attack not in KEY_COMPROMISE_ATTACKS:
+            return None
+        if is_unverified_principal(event):
             return None
         key = self.db.get_api_key(event.principal)
         if key is None or key.revoked:
@@ -283,12 +305,23 @@ class Responder:
             return f"revoked API key {key.key_id}"
         return None
 
-    def _lock_bucket(self, event: AccessEvent, attack: AttackType) -> str | None:
+    def _lock_bucket(self, event: AccessEvent, detection: Detection) -> str | None:
+        attack = detection.attack_type
         if (
             not self.settings.lock_bucket_on_destructive_attack
             or attack not in DESTRUCTIVE_ATTACKS
             or not event.bucket
         ):
+            return None
+        destructive_request = event.action in (Action.WRITE, Action.DELETE)
+        destructive_rule = any(h.attack_type in DESTRUCTIVE_ATTACKS for h in detection.rule_hits)
+        if not (destructive_request or destructive_rule):
+            logger.info(
+                "not locking bucket %s: %s verdict without destructive evidence (event %s)",
+                event.bucket,
+                attack.value,
+                event.event_id,
+            )
             return None
         if self.db.is_bucket_locked(event.bucket):
             return None

@@ -1,0 +1,70 @@
+# JyuneslyMer development / demo stack: MinIO (S3-compatible storage) + the security gateway.
+#
+#   cp .env.example .env      # then edit the secrets
+#   docker compose up -d --build
+#   open http://localhost:8080          (dashboard, admin token: see README)
+#   open http://localhost:9001          (MinIO console - shows only ciphertext objects)
+#
+# WARNING: the fallback credentials below are OBVIOUS DEVELOPMENT DEFAULTS. Never use them on a
+# machine reachable from a network you do not control. Set real values in .env (see .env.example)
+# and put the gateway behind a TLS-terminating reverse proxy in production.
+
+name: jyuneslymer
+
+services:
+  minio:
+    # Pinned release for reproducible builds; Dependabot proposes updates.
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-jym-dev-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-jym-dev-password-change-me}
+    ports:
+      # S3 API is published on localhost only: clients should go through the gateway.
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001" # web console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: jyuneslymer:local
+    depends_on:
+      minio:
+        condition: service_healthy
+    # Optional secrets / overrides (JYM_ADMIN_TOKEN, JYM_MASTER_KEY, JYM_WEBHOOK_URL, ...).
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      JYM_STORAGE_BACKEND: s3
+      JYM_S3_ENDPOINT_URL: http://minio:9000
+      JYM_S3_REGION: us-east-1
+      # Development shortcut: the gateway uses the MinIO root account. In production create a
+      # dedicated MinIO/S3 user restricted to the protected buckets.
+      JYM_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-jym-dev-admin}
+      JYM_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-jym-dev-password-change-me}
+      JYM_S3_BUCKET_PREFIX: ${JYM_S3_BUCKET_PREFIX:-jym-}
+      JYM_DATA_DIR: /data
+      # Set to true ONLY for the live attack demo (simulated geography via X-Forwarded-For /
+      # X-Geo-Country) or behind a trusted reverse proxy that overwrites these headers.
+      JYM_TRUST_PROXY_HEADERS: ${JYM_TRUST_PROXY_HEADERS:-false}
+    ports:
+      - "8080:8080"
+    volumes:
+      # SQLite DB, models, admin.token and master.key (when JYM_MASTER_KEY is unset). Back it up!
+      - gateway-data:/data
+    restart: unless-stopped
+
+volumes:
+  minio-data:
+  gateway-data:

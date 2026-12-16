@@ -24,6 +24,9 @@ Fusion
   hit on the current event counts as one. Until then the risk is capped just below the
   block threshold (verdict ALERT). One odd request - a mistyped key, the first request
   from a hotel network - therefore raises an alert, never an automatic ban.
+* Without models (or if scoring fails for an event) the engine evaluates with the rules
+  only and says so in the reasons; a scoring failure additionally raises the risk to the
+  alert threshold so that a human reviews the event (degraded, never silent).
 
 Model files
 -----------
@@ -61,7 +64,7 @@ import sklearn
 
 from ..config import Settings
 from ..features import FEATURE_NAMES, FEATURE_VERSION, FeatureExtractor, to_vector
-from ..models import AccessEvent, AttackType, Detection, RuleHit, Severity, Verdict
+from ..models import AccessEvent, Action, AttackType, Detection, RuleHit, Severity, Verdict
 from .anomaly import AnomalyDetector
 from .classifier import AttackClassifier
 from .rules import SEVERITY_RANK, RuleEngine
@@ -289,10 +292,16 @@ class _SuspicionTracker:
         self._lock = threading.Lock()
 
     @staticmethod
-    def _keys(event: AccessEvent) -> list[str]:
+    def _keys(event: AccessEvent, *, for_record: bool = False) -> list[str]:
         keys = [f"ip:{event.source_ip}"]
-        if event.principal != "anonymous":  # shared by every unauthenticated client
-            keys.append(f"p:{event.principal}")
+        if event.principal == "anonymous":  # shared by every unauthenticated client
+            return keys
+        if for_record and event.action is Action.AUTH and not event.success:
+            # A failed authentication only *claims* a key id. Counting it against that key
+            # would let anyone who knows a key id (it is not secret) pre-load suspicion on
+            # the legitimate holder; it counts against the source IP only.
+            return keys
+        keys.append(f"p:{event.principal}")
         return keys
 
     def prior(self, event: AccessEvent) -> int:
@@ -310,7 +319,7 @@ class _SuspicionTracker:
     def record(self, event: AccessEvent) -> None:
         now = event.timestamp.timestamp()
         with self._lock:
-            for key in self._keys(event):
+            for key in self._keys(event, for_record=True):
                 times = self._seen.get(key)
                 if times is None:
                     if len(self._seen) >= self.max_keys:
@@ -334,6 +343,9 @@ class _MlScores:
     top_class: AttackType
     top_conf: float
     probs: dict[str, float]
+
+
+_ML_FAILED = _MlScores(0.0, 0.0, 0.0, 0.0, AttackType.NORMAL, 0.0, {})  # sentinel
 
 
 class DetectionEngine:
@@ -439,7 +451,13 @@ class DetectionEngine:
         features = self._extractor.observe(event)
         hits = self.rules.evaluate(event, features)
         bundle = self._bundle
-        ml = self._score_one(bundle, features) if bundle is not None else None
+        if bundle is None:
+            return self._fuse(event, features, hits, None, None)
+        try:
+            ml: _MlScores | None = self._score_one(bundle, features)
+        except Exception:
+            logger.exception("ML scoring failed for event %s", event.event_id)
+            ml = _ML_FAILED
         return self._fuse(event, features, hits, ml, bundle)
 
     def evaluate_many(self, events: Iterable[AccessEvent]) -> list[Detection]:
@@ -451,8 +469,17 @@ class DetectionEngine:
         if bundle is None or not events:
             return [self._fuse(ev, f, h, None, None)
                     for ev, f, h in zip(events, feats, hits, strict=True)]
-        X = np.vstack([to_vector(f) for f in feats])
-        scores = self._score_batch(bundle, X)
+        try:
+            scores = self._score_batch(bundle, np.vstack([to_vector(f) for f in feats]))
+        except Exception:  # one bad row must not hide the rest: score individually
+            logger.warning("batched ML scoring failed; scoring events one by one")
+            scores = []
+            for ev, f in zip(events, feats, strict=True):
+                try:
+                    scores.append(self._score_one(bundle, f))
+                except Exception:
+                    logger.exception("ML scoring failed for event %s", ev.event_id)
+                    scores.append(_ML_FAILED)
         return [self._fuse(ev, f, h, s, bundle)
                 for ev, f, h, s in zip(events, feats, hits, scores, strict=True)]
 
@@ -486,6 +513,9 @@ class DetectionEngine:
         rule_risk = RULE_RISK[top_hit.severity] if top_hit else 0.0
 
         reasons = [f"[{h.rule_id}] {h.description}" for h in hits]
+        ml_failed = ml is _ML_FAILED
+        if ml_failed:
+            ml = None
         ml_risk = 0.0
         if ml is not None:
             ml_risk = 100.0 * (W_CLASSIFIER * ml.p_attack + W_ANOMALY * ml.anomaly)
@@ -494,6 +524,9 @@ class DetectionEngine:
         risk = float(min(100.0, max(0.0, rule_risk, ml_risk)))
         if not math.isfinite(risk):  # fail closed on numerical trouble
             risk = 100.0
+        if ml_failed:
+            # Degraded, not silent: a human reviews what the models could not score.
+            risk = max(risk, s.alert_threshold)
 
         deferred = ""
         if risk >= s.alert_threshold:
@@ -544,6 +577,8 @@ class DetectionEngine:
             deviations = _top_deviations(features, bundle)
             if deviations:
                 reasons.append("Most unusual features: " + "; ".join(deviations))
+        elif ml_failed:
+            reasons.append("ML scoring failed: evaluated with rules only, flagged for review")
         else:
             reasons.append("ML models not loaded: rules-only evaluation")
         if deferred:

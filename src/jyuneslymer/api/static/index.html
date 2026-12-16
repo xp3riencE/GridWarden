@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>JyuneslyMer · Güvenlik Operasyon Merkezi</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <!-- Login -->
+  <div id="login" class="overlay" hidden>
+    <form id="login-form" class="login-card" autocomplete="off">
+      <div class="brand brand-lg">
+        <span class="logo" aria-hidden="true"></span>
+        <div>
+          <div class="brand-name">JyuneslyMer</div>
+          <div class="brand-sub" title="Security Operations Center">Güvenlik Operasyon Merkezi</div>
+        </div>
+      </div>
+      <label for="token-input" title="Admin token (X-Admin-Token)">Yönetici anahtarı</label>
+      <input id="token-input" type="password" required spellcheck="false" autocomplete="off"
+             placeholder="JYM_ADMIN_TOKEN">
+      <p class="hint">Anahtar yalnızca bu sekmenin oturum belleğinde (sessionStorage) tutulur.</p>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button type="submit" class="btn btn-primary" title="Sign in">Giriş yap</button>
+    </form>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">JyuneslyMer</div>
+        <div class="brand-sub" title="AI-powered cloud storage protection">Yapay zekâ destekli bulut depolama koruması</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="conn" class="conn conn-wait" title="Connection status">Bağlanıyor…</span>
+      <span id="updated" class="muted" title="Last update"></span>
+      <button id="pause" class="btn btn-ghost" type="button" title="Pause / resume live updates">Duraklat</button>
+      <button id="logout" class="btn btn-ghost" type="button" title="Sign out">Çıkış</button>
+    </div>
+  </header>
+
+  <main id="app" class="container">
+    <section class="kpis" aria-label="Özet">
+      <div class="kpi" title="Total requests (last 24 h)">
+        <div class="kpi-label">İstekler (24 sa)</div>
+        <div class="kpi-value" id="kpi-total">–</div>
+        <div class="kpi-sub" id="kpi-allow"></div>
+      </div>
+      <div class="kpi kpi-danger" title="Blocked requests (last 24 h)">
+        <div class="kpi-label">Engellenen</div>
+        <div class="kpi-value" id="kpi-blocked">–</div>
+        <div class="kpi-sub" id="kpi-alerted"></div>
+      </div>
+      <div class="kpi kpi-warn" title="Open (unacknowledged) alerts">
+        <div class="kpi-label">Açık uyarılar</div>
+        <div class="kpi-value" id="kpi-alerts">–</div>
+        <div class="kpi-sub">onaylanmamış</div>
+      </div>
+      <div class="kpi kpi-danger" title="Active IP / principal bans">
+        <div class="kpi-label">Aktif yasaklar</div>
+        <div class="kpi-value" id="kpi-bans">–</div>
+        <div class="kpi-sub" id="kpi-revoked"></div>
+      </div>
+      <div class="kpi kpi-warn" title="Buckets in read-only lockdown">
+        <div class="kpi-label">Kilitli kovalar</div>
+        <div class="kpi-value" id="kpi-locked">–</div>
+        <div class="kpi-sub">salt okunur</div>
+      </div>
+      <div class="kpi" title="Detection model status">
+        <div class="kpi-label">Model durumu</div>
+        <div class="kpi-value kpi-text" id="kpi-model">–</div>
+        <div class="kpi-sub" id="kpi-model-sub"></div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 title="Requests per hour: allowed / alerted / blocked">Saatlik trafik ve tehditler</h2>
+          <div class="legend">
+            <span class="dot dot-allow"></span><span title="allowed">İzin</span>
+            <span class="dot dot-alert"></span><span title="alert">Uyarı</span>
+            <span class="dot dot-block"></span><span title="blocked">Engel</span>
+          </div>
+        </div>
+        <div id="timeline" class="chart" role="img" aria-label="Saatlik zaman çizelgesi"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2 title="Detected attack types (events)">Saldırı türleri</h2>
+        </div>
+        <div id="attack-types" class="bars"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 title="Live alerts">Canlı uyarılar</h2>
+        <label class="toggle" title="Show only unacknowledged alerts">
+          <input id="only-open" type="checkbox"> yalnızca açık olanlar
+        </label>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th title="Time">Zaman</th>
+              <th title="Severity">Önem</th>
+              <th title="Verdict">Karar</th>
+              <th title="Attack type">Tür</th>
+              <th title="Principal (API key id)">Kimlik</th>
+              <th title="Source IP">Kaynak IP</th>
+              <th title="Bucket">Kova</th>
+              <th title="Risk score (0-100)">Risk</th>
+              <th title="Reasons">Gerekçeler</th>
+              <th title="Automated actions">Eylemler</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="alerts-body"></tbody>
+        </table>
+        <p id="alerts-empty" class="empty" hidden>Henüz uyarı yok.</p>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><h2 title="Active bans">Aktif yasaklar</h2></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th title="Kind">Tür</th><th title="Value">Değer</th><th title="Reason">Neden</th>
+                <th title="Created">Başlangıç</th><th title="Expires">Bitiş</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="bans-body"></tbody>
+          </table>
+          <p id="bans-empty" class="empty" hidden>Aktif yasak yok.</p>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2 title="Bucket lockdowns">Kova kilitleri</h2></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th title="Bucket">Kova</th><th title="Reason">Neden</th><th title="Locked at">Kilit zamanı</th><th></th></tr>
+            </thead>
+            <tbody id="locks-body"></tbody>
+          </table>
+          <p id="locks-empty" class="empty" hidden>Kilitli kova yok.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 title="API keys">API anahtarları</h2>
+        </div>
+        <form id="key-form" class="inline-form" autocomplete="off">
+          <input id="key-name" type="text" maxlength="100" required placeholder="Anahtar adı" title="Key name">
+          <input id="key-buckets" type="text" maxlength="600" placeholder="İzinli kovalar (virgülle, boş = tümü)" title="Allowed buckets, comma separated (empty = all)">
+          <button class="btn btn-primary" type="submit" title="Create API key">Oluştur</button>
+        </form>
+        <div id="new-key" class="new-key" hidden>
+          <div title="Shown once - store it now">Yeni anahtar (yalnızca bir kez gösterilir):</div>
+          <code id="new-key-value"></code>
+          <button id="copy-key" class="btn btn-ghost" type="button" title="Copy">Kopyala</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th title="Key id">Anahtar</th><th title="Name">Ad</th><th title="Allowed buckets">Kovalar</th>
+                <th title="Created">Oluşturma</th><th title="Status">Durum</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="keys-body"></tbody>
+          </table>
+          <p id="keys-empty" class="empty" hidden>Anahtar yok.</p>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2 title="Detection model">Tespit modeli</h2></div>
+        <dl id="model-info" class="kv"></dl>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <footer class="footer muted">JyuneslyMer · MIT lisanslı açık kaynak</footer>
+</body>
+</html>

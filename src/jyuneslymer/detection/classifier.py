@@ -222,7 +222,8 @@ class AttackClassifier:
 
     def describe(self, proba_row: np.ndarray) -> tuple[AttackType, float, dict[str, float]]:
         """Top class, its probability and the full ``{attack_type: probability}`` dict."""
-        probs = {c.value: float(p) for c, p in zip(self.classes_, proba_row, strict=True)}
+        probs = dict.fromkeys((a.value for a in AttackType), 0.0)  # unseen classes: 0
+        probs.update({c.value: float(p) for c, p in zip(self.classes_, proba_row, strict=True)})
         best = int(np.argmax(proba_row))
         return self.classes_[best], float(proba_row[best]), probs
 

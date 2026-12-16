@@ -287,7 +287,7 @@ def _evaluate(
             session_events[sessions[ev.event_id]].append(det.verdict)
 
     precision, recall, f1, support = precision_recall_fscore_support(
-        y_true, y_pred, labels=[a.value for a in AttackType], zero_division=0
+        y_true, y_pred, labels=[a.value for a in AttackType], average=None, zero_division=0
     )
     classifier_metrics = {
         a.value: {"precision": round(float(p), 4), "recall": round(float(r), 4),
