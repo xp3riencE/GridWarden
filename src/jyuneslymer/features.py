@@ -27,7 +27,7 @@ import numpy as np
 
 from .models import AccessEvent, Action, AttackType
 
-FEATURE_VERSION = 1
+FEATURE_VERSION = 2
 
 FEATURE_NAMES: tuple[str, ...] = (
     "rate_1m",  # principal events in the last 60 s (including this one)
@@ -48,8 +48,8 @@ FEATURE_NAMES: tuple[str, ...] = (
     "hour_sin",
     "hour_cos",
     "off_hours",  # 1 if 22:00-06:00 UTC
-    "new_ip",  # 1 if this IP was never used by an established principal
-    "new_country",  # 1 if this country was never used by an established principal
+    "new_ip",  # 1 while this IP is new for an established principal (see NOVELTY_SECONDS)
+    "new_country",  # 1 while this country is new for an established principal
     "distinct_ips_window",
     "distinct_countries_window",
     "log_event_bytes",
@@ -66,6 +66,9 @@ FEATURE_INDEX = {name: i for i, name in enumerate(FEATURE_NAMES)}
 
 HIGH_ENTROPY = 7.5  # bits/byte; compressed or encrypted data sits near 8.0
 MIN_HISTORY = 20  # events before a principal's location profile counts as established
+# A location first used by an already established principal stays "new" for this long, so
+# the whole hijacked session is flagged and not only its first request.
+NOVELTY_SECONDS = 3600.0
 MAX_WINDOW_EVENTS = 5000  # memory bound per principal / IP
 EWMA_ALPHA = 0.02
 
@@ -87,6 +90,9 @@ class _PrincipalState:
     window: deque[_Rec] = field(default_factory=lambda: deque(maxlen=MAX_WINDOW_EVENTS))
     ips: dict[str, int] = field(default_factory=dict)
     countries: dict[str, int] = field(default_factory=dict)
+    # location -> time it was first used after the principal became established
+    novel_ips: dict[str, float] = field(default_factory=dict)
+    novel_countries: dict[str, float] = field(default_factory=dict)
     total: int = 0
     ewma_rate: float = 0.0
     last_ts: float = 0.0
@@ -164,10 +170,15 @@ class FeatureExtractor:
 
         # Location novelty is judged *before* recording this event.
         established = ps.total >= MIN_HISTORY
-        new_ip = 1.0 if established and ev.source_ip not in ps.ips else 0.0
+        if established and ev.source_ip not in ps.ips:
+            ps.novel_ips[ev.source_ip] = now
+        if established and ev.country is not None and ev.country not in ps.countries:
+            ps.novel_countries[ev.country] = now
+        ip_since = ps.novel_ips.get(ev.source_ip)
+        new_ip = 1.0 if ip_since is not None and now - ip_since < NOVELTY_SECONDS else 0.0
+        country_since = ps.novel_countries.get(ev.country) if ev.country is not None else None
         new_country = (
-            1.0 if established and ev.country is not None and ev.country not in ps.countries
-            else 0.0
+            1.0 if country_since is not None and now - country_since < NOVELTY_SECONDS else 0.0
         )
 
         rec = _Rec(
