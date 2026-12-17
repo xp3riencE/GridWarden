@@ -15,19 +15,22 @@ Order of checks (see the README / API contract):
 8. on BLOCK refuse with 403 *before* touching storage, else perform the storage
    operation (envelope encryption with ``aad = "<bucket>/<key>"``).
 
+Containment state (bans, key revocation, bucket lockdown) is re-checked immediately
+before every mutating storage operation (:meth:`Gateway.recheck_access`), not only in
+step 2-5: an upload authorised before its body arrived must not land after the key was
+revoked, the source banned or the bucket locked while the body was in transit.
+
 Every method here is synchronous and runs in the threadpool.
 """
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
 from dataclasses import dataclass
 
 from starlette.datastructures import Headers
 
-from ..crypto import DecryptionError, shannon_entropy
+from ..crypto import MIN_BLOB_LEN, DecryptionError, shannon_entropy
 from ..models import (
     AccessEvent,
     Action,
@@ -64,6 +67,10 @@ logger = logging.getLogger(__name__)
 
 ANONYMOUS = "anonymous"
 META_PLAINTEXT_SIZE = "jym-plaintext-size"
+# No longer written: an unkeyed hash of the plaintext in clear-text metadata lets anyone
+# who can read the storage confirm guesses about the content (and see which objects are
+# equal). AES-GCM with the path-bound AAD already authenticates the plaintext. Kept as a
+# name so older objects' metadata can be recognised; it is ignored on read.
 META_CONTENT_SHA256 = "jym-content-sha256"
 META_FORMAT = "jym-format"
 FORMAT_VERSION = "envelope-v1"
@@ -119,9 +126,17 @@ def _attack_from_ban(ban: Ban) -> AttackType:
 
 
 def _plaintext_size(info: ObjectInfo) -> int:
-    raw = info.metadata.get(META_PLAINTEXT_SIZE)
-    if raw is not None and raw.isdigit():
-        return int(raw)
+    """Plaintext size derived from the stored blob size (``ObjectInfo.size``).
+
+    The envelope has a fixed overhead (header + GCM tag), so for every blob that decrypts
+    ``plaintext = len(blob) - MIN_BLOB_LEN``. This is authenticated by construction (a blob
+    of another length fails decryption), works for S3 listings (``ListObjectsV2`` returns
+    no user metadata) and cannot be skewed by editing the unauthenticated
+    ``jym-plaintext-size`` metadata at the storage layer. Blobs shorter than the envelope
+    overhead were not written by the gateway and are reported with their raw size.
+    """
+    if info.size >= MIN_BLOB_LEN:
+        return info.size - MIN_BLOB_LEN
     return info.size
 
 
@@ -248,6 +263,10 @@ class Gateway:
         # 5. names and bucket allow-list
         try:
             validate_bucket(bucket)
+            # Backend-specific limits (e.g. the S3 bucket prefix shortens the usable name).
+            check_name = getattr(self.s.storage, "validate_bucket_name", None)
+            if callable(check_name):
+                check_name(bucket)
             if object_key is not None:
                 validate_key(object_key)
         except InvalidName:
@@ -265,6 +284,8 @@ class Gateway:
             return True  # the operation itself reports a missing bucket
         try:
             return bool(probe(bucket))
+        except InvalidName:
+            raise GatewayError(400, E.INVALID_NAME) from None
         except StorageError:
             logger.exception("bucket existence check failed")
             raise GatewayError(502, "storage backend error") from None
@@ -283,6 +304,28 @@ class Gateway:
             )
             raise self._fail(event, 404, E.NOT_FOUND)
 
+    def recheck_access(self, ctx: AuthContext, action: Action) -> None:
+        """Re-verify containment state right before a mutating storage operation.
+
+        ``authorize`` ran before the request body was read; in the meantime the key may
+        have been revoked, the principal or source IP banned, or the bucket locked (by an
+        operator or by the responder reacting to another request). Raises 403 (ban),
+        401 (revoked / deleted key) or 423 (locked bucket).
+        """
+        ban = self.s.responder.check_access(ctx.principal, ctx.client.ip)
+        if ban is not None:
+            raise self._deny_banned(
+                self._event(ctx.client, ctx.principal, action, ctx.bucket, ctx.object_key), ban
+            )
+        record = self.db.get_api_key(ctx.principal)
+        if record is None or record.revoked:
+            event = self._event(
+                ctx.client, ctx.principal, Action.AUTH, ctx.bucket, ctx.object_key, success=False
+            )
+            raise self._fail(event, 401, E.AUTH_REQUIRED)
+        if action in (Action.WRITE, Action.DELETE):
+            self._require_unlocked(ctx, action)
+
     @staticmethod
     def _storage_error(exc: StorageError) -> GatewayError:
         if isinstance(exc, ObjectNotFound | BucketNotFound):
@@ -296,6 +339,7 @@ class Gateway:
     def create_bucket(self, ctx: AuthContext) -> None:
         self._require_unlocked(ctx, Action.WRITE)
         self.process(self._event(ctx.client, ctx.principal, Action.WRITE, ctx.bucket, None))
+        self.recheck_access(ctx, Action.WRITE)
         try:
             self.s.storage.ensure_bucket(ctx.bucket)
         except StorageError as exc:
@@ -314,10 +358,12 @@ class Gateway:
         )
         raise self._fail(event, 413, E.TOO_LARGE)
 
-    def write_object(self, ctx: AuthContext, plaintext: bytes) -> int:
+    def write_object(self, ctx: AuthContext, plaintext: bytes | bytearray) -> int:
         assert ctx.object_key is not None
         if len(plaintext) > self.s.settings.max_object_size:
             self.reject_too_large(ctx)
+        # The body may have taken a long time to arrive: containment applied meanwhile wins.
+        self.recheck_access(ctx, Action.WRITE)
         event = self._event(
             ctx.client,
             ctx.principal,
@@ -331,9 +377,11 @@ class Gateway:
         blob = self.s.cipher.encrypt(plaintext, aad=object_aad(ctx.bucket, ctx.object_key))
         metadata = {
             META_PLAINTEXT_SIZE: str(len(plaintext)),
-            META_CONTENT_SHA256: hashlib.sha256(plaintext).hexdigest(),
             META_FORMAT: FORMAT_VERSION,
         }
+        # Close the remaining gap: containment triggered by a concurrent request while
+        # this one was being evaluated and encrypted.
+        self.recheck_access(ctx, Action.WRITE)
         try:
             self.s.storage.put_object(ctx.bucket, ctx.object_key, blob, metadata)
         except StorageError as exc:
@@ -371,14 +419,6 @@ class Gateway:
                 ctx.object_key,
             )
             raise GatewayError(500, E.INTERNAL) from None
-        expected = info.metadata.get(META_CONTENT_SHA256)
-        if expected is not None and not hmac.compare_digest(
-            hashlib.sha256(plaintext).hexdigest(), expected
-        ):
-            logger.error(
-                "integrity failure: content hash mismatch for %s/%s", ctx.bucket, ctx.object_key
-            )
-            raise GatewayError(500, E.INTERNAL)
         return plaintext
 
     def delete_object(self, ctx: AuthContext) -> None:
@@ -396,13 +436,17 @@ class Gateway:
         self.process(
             self._event(ctx.client, ctx.principal, Action.DELETE, ctx.bucket, ctx.object_key)
         )
+        self.recheck_access(ctx, Action.DELETE)
         try:
             self.s.storage.delete_object(ctx.bucket, ctx.object_key)
         except StorageError as exc:
             raise self._storage_error(exc) from None
 
-    def list_objects(self, ctx: AuthContext, prefix: str, limit: int) -> list[ObjectInfo]:
-        if len(prefix) > MAX_PREFIX_LEN or "\x00" in prefix or "\\" in prefix:
+    def list_objects(
+        self, ctx: AuthContext, prefix: str, limit: int, start_after: str = ""
+    ) -> list[ObjectInfo]:
+        if (len(prefix) > MAX_PREFIX_LEN or "\x00" in prefix or "\\" in prefix
+                or len(start_after) > MAX_PREFIX_LEN or "\x00" in start_after):
             event = self._event(
                 ctx.client, ctx.principal, Action.LIST, ctx.bucket, None, success=False
             )
@@ -410,6 +454,10 @@ class Gateway:
         self._require_bucket(ctx, Action.LIST)
         self.process(self._event(ctx.client, ctx.principal, Action.LIST, ctx.bucket, None))
         try:
+            if start_after:
+                return self.s.storage.list_objects(
+                    ctx.bucket, prefix=prefix, limit=limit, start_after=start_after
+                )
             return self.s.storage.list_objects(ctx.bucket, prefix=prefix, limit=limit)
         except StorageError as exc:
             raise self._storage_error(exc) from None

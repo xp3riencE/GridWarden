@@ -39,6 +39,7 @@ import math
 import os
 import secrets
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -89,8 +90,12 @@ class EnvelopeCipher:
         return "EnvelopeCipher(<redacted>)"
 
     def encrypt(self, plaintext: bytes, aad: bytes = b"") -> bytes:
-        """Encrypt ``plaintext`` into a self-describing blob bound to ``aad``."""
-        plaintext = bytes(plaintext)
+        """Encrypt ``plaintext`` into a self-describing blob bound to ``aad``.
+
+        ``plaintext`` may be any bytes-like object; it is not copied.
+        """
+        if not isinstance(plaintext, bytes | bytearray | memoryview):
+            plaintext = bytes(plaintext)
         aad = bytes(aad)
         prefix = MAGIC + bytes((VERSION, ALG_AES256GCM_ENVELOPE))
 
@@ -219,13 +224,79 @@ def load_or_create_master_key(path: Path) -> bytes:
     return decode_master_key(encoded)
 
 
-def shannon_entropy(data: bytes) -> float:
-    """Shannon entropy of ``data`` in bits per byte (0.0 .. 8.0); 0.0 for empty input."""
+_HISTOGRAM_SLICE = 1 << 20  # bytes per np.bincount call (bounds the int64 temporary)
+# Below this length the size correction would mostly amplify noise; the plain plug-in
+# estimate is returned instead.
+MIN_CORRECTED_ENTROPY_LEN = 128
+_EXACT_EXPECTATION_MAX = 1 << 16
+
+
+def byte_histogram(data: bytes | bytearray | memoryview) -> np.ndarray:
+    """Counts of each byte value (``int64[256]``) without widening the whole input.
+
+    ``np.bincount`` converts its input to ``intp``; on a 100 MiB payload that is an 800 MiB
+    temporary. Counting fixed-size slices keeps the temporary at 8 MiB.
+    """
+    arr = np.frombuffer(data, dtype=np.uint8)
+    counts = np.zeros(256, dtype=np.int64)
+    for start in range(0, arr.size, _HISTOGRAM_SLICE):
+        counts += np.bincount(arr[start : start + _HISTOGRAM_SLICE], minlength=256)
+    return counts
+
+
+@lru_cache(maxsize=8192)
+def expected_uniform_entropy(n: int) -> float:
+    """Expected plug-in Shannon entropy (bits/byte) of ``n`` uniformly random bytes.
+
+    The plug-in estimator is biased low for short inputs: 400 random bytes measure about
+    7.49 bits/byte, not 8. Exact for ``n <= 65536`` (byte counts are Binomial(n, 1/256)),
+    second-order asymptotic beyond (the bias is then below 0.003 bits/byte).
+    """
+    if n <= 1:
+        return 0.0
+    if n > _EXACT_EXPECTATION_MAX:
+        return 8.0 - 255.0 / (2.0 * n * math.log(2))
+    p = 1.0 / 256.0
+    mean = n * p
+    hi = min(n, int(mean + 12.0 * math.sqrt(mean) + 24))
+    ks = np.arange(1, hi + 1, dtype=np.float64)
+    log_pmf = (
+        math.lgamma(n + 1)
+        - np.array([math.lgamma(k + 1) + math.lgamma(n - k + 1) for k in range(1, hi + 1)])
+        + ks * math.log(p)
+        + (n - ks) * math.log1p(-p)
+    )
+    q = ks / n
+    return float(256.0 * np.sum(np.exp(log_pmf) * -(q * np.log2(q))))
+
+
+def entropy_from_histogram(counts: np.ndarray, *, size_corrected: bool = True) -> float:
+    """Entropy in bits/byte (0.0 .. 8.0) from a 256-bin byte histogram."""
+    total = int(counts.sum())
+    if total <= 0:
+        return 0.0
+    nz = counts[counts > 0].astype(np.float64)
+    probs = nz / float(total)
+    entropy = float(-(probs * np.log2(probs)).sum())
+    if not math.isfinite(entropy):
+        return 0.0
+    if size_corrected and total >= MIN_CORRECTED_ENTROPY_LEN:
+        # Scale by the estimator's expected value on random data of the same length, so
+        # ciphertext measures ~8.0 bits/byte at any size (training data assumes that).
+        entropy *= 8.0 / expected_uniform_entropy(total)
+    return min(8.0, max(0.0, entropy))
+
+
+def shannon_entropy(
+    data: bytes | bytearray | memoryview, *, size_corrected: bool = True
+) -> float:
+    """Shannon entropy of ``data`` in bits per byte (0.0 .. 8.0); 0.0 for empty input.
+
+    By default the estimate is *size-corrected* (see :func:`entropy_from_histogram`):
+    encrypted or random data measures close to 8.0 whether it is 400 bytes or 40 MB,
+    which is what the detection models were trained on. ``size_corrected=False`` returns
+    the plain plug-in estimate. Memory use is bounded (see :func:`byte_histogram`).
+    """
     if not data:
         return 0.0
-    counts = np.bincount(np.frombuffer(data, dtype=np.uint8), minlength=256)
-    counts = counts[counts > 0].astype(np.float64)
-    total = float(counts.sum())
-    probs = counts / total
-    entropy = float(-(probs * np.log2(probs)).sum())
-    return min(8.0, max(0.0, entropy if math.isfinite(entropy) else 0.0))
+    return entropy_from_histogram(byte_histogram(data), size_corrected=size_corrected)

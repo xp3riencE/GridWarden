@@ -295,3 +295,27 @@ def test_python_dash_m_entry_point(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert len(decode_master_key(result.stdout.strip())) == 32
+
+
+@pytest.mark.parametrize(
+    ("value", "root", "uvicorn_level"),
+    [("WARNING", "WARNING", "warning"), ("warn", "WARNING", "warning"),
+     ("DEBUG", "DEBUG", "debug"), ("nonsense", "INFO", "info")],
+)
+def test_log_level_controls_the_gateway_loggers(
+    env: Path, monkeypatch: pytest.MonkeyPatch, value: str, root: str, uvicorn_level: str
+) -> None:
+    # Regression: JYM_LOG_LEVEL only reached uvicorn; the gateway's own loggers stayed INFO
+    # and "WARN" (valid for logging) crashed uvicorn at startup.
+    import logging
+
+    import uvicorn
+
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.append(kw))
+    monkeypatch.setenv("JYM_LOG_LEVEL", value)
+    seen: dict[str, int] = {}
+    monkeypatch.setattr(logging, "basicConfig", lambda **kw: seen.update(level=kw["level"]))
+    assert cli.main(["serve"]) == 0
+    assert seen["level"] == getattr(logging, root)
+    assert calls[0]["log_level"] == uvicorn_level

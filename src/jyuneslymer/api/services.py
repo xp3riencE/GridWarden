@@ -24,7 +24,13 @@ from ..response import Responder
 from ..storage import StorageBackend, create_storage
 from .ratelimit import FailureLimiter
 
-__all__ = ["MASTER_KEY_FILE", "Services", "build_services", "resolve_master_key"]
+__all__ = [
+    "MASTER_KEY_FILE",
+    "Services",
+    "UploadBudget",
+    "build_services",
+    "resolve_master_key",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +53,31 @@ def _ensure_data_dir(path: Path) -> None:
         logger.warning("data directory %s is accessible by group/others (mode %o)", path, mode)
 
 
+class UploadBudget:
+    """Global budget for request bodies buffered in memory by concurrent uploads."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = max(0, int(limit))
+        self._used = 0
+        self._lock = threading.Lock()
+
+    @property
+    def used(self) -> int:
+        return self._used
+
+    def reserve(self, nbytes: int) -> bool:
+        """Reserve ``nbytes``; False (nothing reserved) if the budget would be exceeded."""
+        with self._lock:
+            if self._used + nbytes > self.limit:
+                return False
+            self._used += nbytes
+            return True
+
+    def release(self, nbytes: int) -> None:
+        with self._lock:
+            self._used = max(0, self._used - nbytes)
+
+
 @dataclass
 class Services:
     """Everything a request handler needs. Thread-safe components only."""
@@ -60,7 +91,14 @@ class Services:
     admin_limiter: FailureLimiter = field(default_factory=FailureLimiter)
     #: Timestamp source for access events (injectable for deterministic tests).
     clock: Callable[[], datetime] = utcnow
+    upload_budget: UploadBudget | None = None
     _training_thread: threading.Thread | None = None
+
+    def __post_init__(self) -> None:
+        if self.upload_budget is None:
+            self.upload_budget = UploadBudget(
+                max(self.settings.max_buffered_upload_bytes, self.settings.max_object_size)
+            )
 
     def start_model_bootstrap(self) -> None:
         """Load verified models now; if missing and ``auto_train``, train in the background.

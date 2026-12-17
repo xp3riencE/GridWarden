@@ -218,3 +218,28 @@ def test_rules_stay_quiet_on_simulated_benign_traffic() -> None:
     for role in ("backup", "etl", "sync", "app"):
         assert strong_hits[role] == 0, strong_hits
     assert sum(strong_hits.values()) / len(events) < 0.001, strong_hits
+
+
+def test_diluted_mass_deletion_hits_the_long_window_budget() -> None:
+    # Regression: two cheap reads per delete keep delete_ratio ~0.33 and ~25 deletes per
+    # window, under every ratio-based path; the hourly budget does not depend on the ratio.
+    f = feats(rate_window=75, read_ratio=0.66, delete_ratio=0.33, list_ratio=0.01,
+              is_delete=1.0, is_read=0.0)
+    assert ENGINE.evaluate(event(Action.DELETE), f) == []
+    hits = ENGINE.evaluate(event(Action.DELETE), f, {"deletes_long_window": 40.0})
+    assert "DEL-003" in ids(hits) and strong(hits)
+    assert hits[0].attack_type is AttackType.MASS_DELETION
+    # only on deletes, and quiet below the budget
+    assert ENGINE.evaluate(event(Action.READ), f, {"deletes_long_window": 60.0}) == []
+    assert ENGINE.evaluate(event(Action.DELETE), f, {"deletes_long_window": 26.0}) == []
+
+
+def test_new_ip_alone_does_not_make_relisting_enumeration() -> None:
+    # Office NAT pools and ISP changes stay "new" until trusted; a sync client re-listing
+    # everything from such an address is not enumeration without failures.
+    f = feats(rate_window=40, list_ratio=0.9, read_ratio=0.1, new_ip=1.0, is_list=1.0)
+    assert strong(ENGINE.evaluate(event(Action.LIST), f)) == []
+    f.update(failure_ratio=0.2)
+    assert "ENU-002" in ids(ENGINE.evaluate(event(Action.LIST), f))
+    f.update(failure_ratio=0.0, new_country=1.0)
+    assert "ENU-002" in ids(ENGINE.evaluate(event(Action.LIST), f))

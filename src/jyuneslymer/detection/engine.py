@@ -24,6 +24,14 @@ Fusion
   hit on the current event counts as one. Until then the risk is capped just below the
   block threshold (verdict ALERT). One odd request - a mistyped key, the first request
   from a hotel network - therefore raises an alert, never an automatic ban.
+* **Escalation.** A run of alerts is an attack in progress even if no single request
+  crosses the block threshold: when the event comes from a location the key has not earned
+  trust for (``new_ip`` / ``new_country``), the classifier gives ``p_attack >=
+  ESCALATION_P_ATTACK`` and at least ``ESCALATION_MIN_PRIOR`` earlier suspicious events from
+  the same principal or source IP fall in the window, the risk is raised to the block
+  threshold (slow, low-volume exfiltration with a stolen key).
+* **Verdict feedback.** Only requests that end ALLOW (no alert) count towards the trust of
+  a new location (:meth:`FeatureExtractor.confirm`).
 * Without models (or if scoring fails for an event) the engine evaluates with the rules
   only and says so in the reasons; a scoring failure additionally raises the risk to the
   alert threshold so that a human reviews the event (degraded, never silent).
@@ -63,7 +71,13 @@ import numpy as np
 import sklearn
 
 from ..config import Settings
-from ..features import FEATURE_NAMES, FEATURE_VERSION, FeatureExtractor, to_vector
+from ..features import (
+    FEATURE_NAMES,
+    FEATURE_VERSION,
+    TRUST_CONFIRM_LAG,
+    FeatureExtractor,
+    to_vector,
+)
 from ..models import AccessEvent, Action, AttackType, Detection, RuleHit, Severity, Verdict
 from .anomaly import AnomalyDetector
 from .classifier import AttackClassifier
@@ -103,7 +117,15 @@ AGREEMENT_P_ATTACK = 0.5
 AGREEMENT_ANOMALY = 0.6
 TOP_DEVIATIONS = 3
 ML_BLOCK_MIN_PRIOR = 2
+# Escalation: a stream of alerts from an untrusted (novel) location that the classifier
+# agrees with is an attack in progress even when no single request crosses the block
+# threshold (slow, low-volume exfiltration with a stolen key).
+ESCALATION_MIN_PRIOR = 5
+ESCALATION_P_ATTACK = 0.5
 MAX_TRACKED_SOURCES = 100_000
+# evaluate_many scores events in chunks spanning less than the trust confirmation lag, so
+# the verdict feedback (FeatureExtractor.confirm) is applied exactly as in evaluate().
+BATCH_SPAN_SECONDS = TRUST_CONFIRM_LAG / 2
 
 
 class ModelLoadError(Exception):
@@ -356,7 +378,9 @@ class DetectionEngine:
             raise ValueError("thresholds must satisfy 0 <= alert <= block <= 100")
         self.settings = settings
         self.rules = rules or RuleEngine()
-        self._extractor = FeatureExtractor(window_seconds=settings.window_seconds)
+        # Location trust is earned only by requests the engine allowed without an alert.
+        self._extractor = FeatureExtractor(window_seconds=settings.window_seconds,
+                                           auto_trust=False)
         self._suspicion = _SuspicionTracker(settings.window_seconds)
         self._bundle: ModelBundle | None = None
         self._lock = threading.Lock()
@@ -448,26 +472,54 @@ class DetectionEngine:
     # ------------------------------------------------------------------ evaluation
     def evaluate(self, event: AccessEvent) -> Detection:
         """Observe ``event`` (updates behavioural state) and score it."""
-        features = self._extractor.observe(event)
-        hits = self.rules.evaluate(event, features)
+        features, context = self._extractor.observe_with_context(event)
+        hits = self.rules.evaluate(event, features, context)
         bundle = self._bundle
         if bundle is None:
-            return self._fuse(event, features, hits, None, None)
+            return self._finish(event, self._fuse(event, features, hits, None, None))
         try:
             ml: _MlScores | None = self._score_one(bundle, features)
         except Exception:
             logger.exception("ML scoring failed for event %s", event.event_id)
             ml = _ML_FAILED
-        return self._fuse(event, features, hits, ml, bundle)
+        return self._finish(event, self._fuse(event, features, hits, ml, bundle))
+
+    def _finish(self, event: AccessEvent, detection: Detection) -> Detection:
+        """Verdict feedback: only requests allowed without an alert build location trust."""
+        if detection.verdict is Verdict.ALLOW and event.success:
+            self._extractor.confirm(event)
+        return detection
 
     def evaluate_many(self, events: Iterable[AccessEvent]) -> list[Detection]:
-        """Evaluate events in order; ML scoring is batched. Same results as ``evaluate``."""
+        """Evaluate events in order; ML scoring is batched. Same results as ``evaluate``.
+
+        Events are processed in chunks spanning less than ``BATCH_SPAN_SECONDS``; the
+        verdict feedback of a chunk is applied before the next chunk is observed, which is
+        early enough because location trust only counts verdicts older than
+        ``TRUST_CONFIRM_LAG``.
+        """
         events = list(events)
-        feats = [self._extractor.observe(ev) for ev in events]
-        hits = [self.rules.evaluate(ev, f) for ev, f in zip(events, feats, strict=True)]
+        out: list[Detection] = []
+        start = 0
+        while start < len(events):
+            t0 = events[start].timestamp.timestamp()
+            end = start + 1
+            while end < len(events) and abs(events[end].timestamp.timestamp() - t0) < (
+                BATCH_SPAN_SECONDS
+            ):
+                end += 1
+            out.extend(self._evaluate_chunk(events[start:end]))
+            start = end
+        return out
+
+    def _evaluate_chunk(self, events: list[AccessEvent]) -> list[Detection]:
+        observed = [self._extractor.observe_with_context(ev) for ev in events]
+        feats = [f for f, _ in observed]
+        hits = [self.rules.evaluate(ev, f, ctx)
+                for ev, (f, ctx) in zip(events, observed, strict=True)]
         bundle = self._bundle
         if bundle is None or not events:
-            return [self._fuse(ev, f, h, None, None)
+            return [self._finish(ev, self._fuse(ev, f, h, None, None))
                     for ev, f, h in zip(events, feats, hits, strict=True)]
         try:
             scores = self._score_batch(bundle, np.vstack([to_vector(f) for f in feats]))
@@ -480,7 +532,7 @@ class DetectionEngine:
                 except Exception:
                     logger.exception("ML scoring failed for event %s", ev.event_id)
                     scores.append(_ML_FAILED)
-        return [self._fuse(ev, f, h, s, bundle)
+        return [self._finish(ev, self._fuse(ev, f, h, s, bundle))
                 for ev, f, h, s in zip(events, feats, hits, scores, strict=True)]
 
     # ------------------------------------------------------------------ internals
@@ -529,6 +581,7 @@ class DetectionEngine:
             risk = max(risk, s.alert_threshold)
 
         deferred = ""
+        escalated = ""
         if risk >= s.alert_threshold:
             prior = self._suspicion.prior(event)
             self._suspicion.record(event)
@@ -541,6 +594,17 @@ class DetectionEngine:
                         f"{ML_BLOCK_MIN_PRIOR + 1} suspicious events)"
                     )
                     risk = max(s.alert_threshold, s.block_threshold - 0.5)
+            elif (risk < s.block_threshold and ml is not None
+                    and ml.p_attack >= ESCALATION_P_ATTACK
+                    and prior >= ESCALATION_MIN_PRIOR
+                    and (features.get("new_ip", 0.0) >= 1.0
+                         or features.get("new_country", 0.0) >= 1.0)):
+                escalated = (
+                    f"Escalated: {prior + 1} suspicious events within {s.window_seconds} s "
+                    "from a location this key has not earned trust for, and the AI "
+                    f"classifier agrees ({ml.p_attack:.0%} attack probability)"
+                )
+                risk = float(s.block_threshold)
 
         if risk >= s.block_threshold:
             verdict = Verdict.BLOCK
@@ -554,7 +618,7 @@ class DetectionEngine:
             attack_type = top_hit.attack_type
         elif verdict is not Verdict.ALLOW:
             if ml is not None and ml.top_class is not AttackType.NORMAL:
-                attack_type = ml.top_class
+                attack_type = _consistent_attack(event.action, ml.top_class, ml.probs)
             elif top_hit and SEVERITY_RANK[top_hit.severity] >= SEVERITY_RANK[Severity.MEDIUM]:
                 attack_type = top_hit.attack_type
             elif ml is not None:
@@ -583,6 +647,8 @@ class DetectionEngine:
             reasons.append("ML models not loaded: rules-only evaluation")
         if deferred:
             reasons.append(deferred)
+        if escalated:
+            reasons.append(escalated)
         reasons.append(f"Risk {risk:.0f}/100 -> {verdict.value}")
 
         return Detection(
@@ -596,6 +662,25 @@ class DetectionEngine:
             reasons=reasons,
             features=features,
         )
+
+
+# Attack classes that can explain a request of the given action. A blocked DELETE is not
+# "data exfiltration", whatever the classifier's top class says; the attribution decides
+# the containment (e.g. bucket lockdown for destructive attacks).
+_COMPATIBLE_ATTACKS: dict[Action, tuple[AttackType, ...]] = {
+    Action.DELETE: (AttackType.MASS_DELETION, AttackType.RANSOMWARE),
+    Action.WRITE: (AttackType.RANSOMWARE, AttackType.CREDENTIAL_MISUSE),
+}
+
+
+def _consistent_attack(
+    action: Action, top: AttackType, probs: Mapping[str, float]
+) -> AttackType:
+    compatible = _COMPATIBLE_ATTACKS.get(action)
+    if compatible is None or top in compatible:
+        return top
+    best = max(compatible, key=lambda a: probs.get(a.value, 0.0))
+    return best if probs.get(best.value, 0.0) > 0.0 else top
 
 
 def _most_likely_attack(probs: Mapping[str, float]) -> AttackType | None:

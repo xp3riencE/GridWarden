@@ -47,16 +47,16 @@ eski modeller yüklenmez.
 | 9  | `failure_ratio`             | Başarısız olayların oranı (principal, pencere). |
 | 10 | `ip_failures_window`        | Bu kaynak IP'den (tüm principal'lar) penceredeki başarısız olay sayısı. |
 | 11 | `ip_distinct_principals`    | Bu IP'den pencerede görülen farklı principal sayısı (credential stuffing göstergesi). |
-| 12 | `mean_write_entropy`        | Penceredeki yazma yüklerinin ortalama Shannon entropisi (bit/bayt, 0..8). |
+| 12 | `mean_write_entropy`        | Penceredeki yazma yüklerinin ortalama Shannon entropisi (bit/bayt, 0..8; boyut düzeltmeli, aşağıya bakın). |
 | 13 | `high_entropy_write_ratio`  | Entropisi ≥ 7.5 bit/bayt olan yazmaların oranı (şifreli/sıkıştırılmış veri ≈ 8.0). |
 | 14 | `overwrite_ratio`           | Principal'ın pencerede *okuduğu* anahtarlara yapılan yazmaların oranı (oku → üzerine yaz). |
 | 15 | `hour_sin`                  | Günün saatinin (UTC) döngüsel kodlaması, sinüs. |
 | 16 | `hour_cos`                  | Günün saatinin döngüsel kodlaması, kosinüs. |
 | 17 | `off_hours`                 | 22:00–06:00 UTC arasıysa 1. |
-| 18 | `new_ip`                    | Yerleşik bir principal (≥ 20 olay geçmişi) bu IP'yi ilk kez kullandıysa, ilk kullanımdan itibaren 1 saat boyunca 1. |
+| 18 | `new_ip`                    | Yerleşik bir principal (≥ 20 olay geçmişi) bu IP'yi ilk kez kullandıysa, IP güven kazanana kadar 1 (en az 1 saat; aşağıdaki "konum güveni"ne bakın). |
 | 19 | `new_country`               | Aynı mantıkla yeni ülke (ülke bilgisi biliniyorsa). |
 | 20 | `distinct_ips_window`       | Principal'ın pencerede kullandığı farklı IP sayısı. |
-| 21 | `distinct_countries_window` | Pencerede kullanılan farklı ülke sayısı. |
+| 21 | `distinct_countries_window` | Pencerede kullanılan farklı ülke sayısı; ülke bilgisi olmayan istekler tek bir "bilinmeyen" ülke sayılır (coğrafi başlık yoksa değer 1'dir, 0 değil). |
 | 22 | `log_event_bytes`           | `log1p(bu olayda aktarılan bayt)`. |
 | 23 | `rate_vs_baseline`          | `rate_window / (principal'ın EWMA hızı + 1)`; EWMA α = 0.02. Ani hızlanmayı ölçer. |
 | 24 | `is_failure`                | Bu olay başarısızsa 1. |
@@ -68,11 +68,29 @@ eski modeller yüklenmez.
 
 Notlar:
 
-- "Yeni konum" bayrakları, hijack edilmiş oturumun yalnızca ilk isteği değil tamamı işaretlensin diye
-  `NOVELTY_SECONDS = 3600` boyunca açık kalır. Henüz 20 olayı olmayan principal'lar için konum
-  profili "yerleşik" sayılmaz; bu nedenle yeni anahtarlar için `new_ip`/`new_country` 0'dır.
+- **Konum güveni (özellik sürümü 3).** Yeni bir IP/ülke, *güven kazanana* kadar "yeni" kalır: oradan
+  en az `TRUST_MIN_CLEAN_EVENTS = 10` *temiz* istek gelmiş olmalı, bunların 10.'su en az
+  `TRUST_CONFIRM_LAG = 1 saat` önce ve ilki en az `TRUST_MIN_SECONDS = 6 saat` önce olmalıdır (ve en az
+  `NOVELTY_SECONDS = 3600`). *Temiz* = başarılı ve motorun **uyarısız ALLOW** verdiği istek; motor
+  kararını `FeatureExtractor.confirm()` ile geri besler. Böylece "tek istek at, bir saat bekle, sonra
+  toplu indir" saldırısı (eski 1 saatlik pencere) artık konumu tanıdık yapmaz; yalnızca uyarı/engelleme
+  almış isteklerle görülen konumlar hiç öğrenilmez. Eğitimde (`auto_trust=True`) her başarılı istek temiz
+  sayılır. Güven yalnızca ≥ 1 saatlik kararları kullandığı için `evaluate_many` (olayları < 30 dk'lık
+  parçalarda toplu skorlar) `evaluate` ile birebir aynı sonucu verir. Bedeli: seyahat eden bir kullanıcı
+  veya yeni bir ofis/ISS adresi ilk ~6 saat boyunca "yeni" görünür (çoğunlukla yalnızca LOW/uyarı).
+- Henüz 20 olayı olmayan principal'lar için konum profili "yerleşik" sayılmaz; bu nedenle yeni anahtarlar
+  için `new_ip`/`new_country` 0'dır.
 - Bellek sınırlıdır: principal/IP başına en fazla 5000 olay, en fazla 100 000 principal (aşılırsa en
-  uzun süredir pasif olanların %10'u atılır).
+  uzun süredir pasif olanların %10'u atılır), en fazla 100 000 kaynak IP durumu (yeni IP eklenirken en uzun
+  süredir görülmeyen atılır; kimliksiz istekler tek bir `anonymous` principal'ı paylaştığından bu sınır
+  ayrıca uygulanır) ve principal başına en fazla 1024 bilinen/yeni konum.
+- **Payload entropisi boyut düzeltmelidir.** Klasik (plug-in) Shannon tahmini kısa girdilerde düşük çıkar
+  (400 bayt rastgele veri ≈ 7.47 bit/bayt). Ağ geçidi tahmini, aynı uzunluktaki düzgün rastgele verinin
+  beklenen tahminine böler (`crypto.expected_uniform_entropy`), böylece şifreli veri her boyutta ≈ 8.0
+  ölçülür — eğitim verisinin varsaydığı gibi. 128 baytın altındaki yüklerde düzeltme uygulanmaz.
+- Kurallar için ayrıca uzun pencere sayaçları tutulur (model girdisi değildir):
+  `deletes_long_window` = principal'ın son 1 saatteki başarılı silmeleri
+  (`FeatureExtractor.observe_with_context`).
 - Hafif sıra dışı (out-of-order) olaylar tolere edilir: principal'ın saati geriye alınmaz.
 
 ### Türetilmiş sayımlar (`DERIVED_NAMES`)
@@ -114,6 +132,7 @@ Yalnızca başarısız `AUTH` olaylarında (BF-000..BF-003):
 | Kural   | Ciddiyet | Koşul |
 | ------- | -------- | ----- |
 | DEL-002 | HIGH     | ≥ 40 silme **veya** (≥ 20 silme ve silme oranı ≥ %50) |
+| DEL-003 | HIGH     | (silme isteğinde) son 1 saatte ≥ 40 silme, orandan bağımsız — araya ucuz okumalar serpiştirerek oranı düşürme (seyreltme) saldırısını yakalar |
 | DEL-001 | MEDIUM   | ≥ 12 silme ve silme oranı ≥ %60 |
 
 ### Fidye yazılımı (ransomware)
@@ -145,7 +164,7 @@ Hacim ve MEDIUM yolları yeni **ülke** ister: servisler ve kişiler kendi ülke
 
 | Kural   | Ciddiyet | Koşul |
 | ------- | -------- | ----- |
-| ENU-002 | HIGH     | ≥ 30 listeleme, listeleme oranı ≥ %30 ve (yeni konum **veya** başarısızlık oranı ≥ %25) |
+| ENU-002 | HIGH     | ≥ 30 listeleme, listeleme oranı ≥ %30 ve (yeni ülke **veya** başarısızlık oranı ≥ %25 **veya** yeni IP ile başarısızlık oranı ≥ %10) |
 | ENU-003 | HIGH     | ≥ 10 başarısız istek, başarısızlık oranı ≥ %25 ve IP'den ≥ 5 başarısızlık (nesne yoklama) |
 | ENU-001 | MEDIUM   | ≥ 10 listeleme ve (yeni ülke **veya** yeni IP ile başarısızlık oranı ≥ %10) |
 
@@ -227,8 +246,18 @@ verdict   = BLOCK  eğer risk ≥ JYM_BLOCK_THRESHOLD (80)
   engellemez (mevcut olaydaki bir MEDIUM kural isabeti bir sayılır). O zamana kadar risk blok eşiğinin
   hemen altına (`block − 0.5`) sınırlanır ve karar ALERT olur. Böylece tek bir tuhaf istek — yanlış
   yazılmış bir anahtar, otel ağından ilk istek — otomatik yasağa değil bir uyarıya yol açar.
+- **Tırmandırma (escalation).** Hiçbir istek tek başına blok eşiğini geçmese de süren bir uyarı akışı
+  devam eden bir saldırıdır: olay anahtarın henüz güvenmediği bir konumdan geliyorsa (`new_ip` /
+  `new_country`), sınıflandırıcı `p_attack ≥ 0.5` veriyorsa ve aynı principal/IP'den pencere içinde en az
+  `ESCALATION_MIN_PRIOR = 5` önceki şüpheli olay varsa risk blok eşiğine yükseltilir (yavaş, düşük
+  hacimli sızdırma). Anahtarın bilinen konumlarından gelen uyarı akışları tırmandırılmaz.
+- **Karar geri beslemesi.** Yalnızca uyarısız ALLOW kararları yeni bir konumun güvenine sayılır
+  (bkz. "konum güveni").
 - **Saldırı türü**: HIGH+ kural varsa onun türü; değilse (karar ALLOW değilse) sınıflandırıcının en
-  olası saldırı sınıfı, sonra MEDIUM kural, sonra en olası saldırı olasılığı.
+  olası saldırı sınıfı, sonra MEDIUM kural, sonra en olası saldırı olasılığı. Sınıflandırıcının sınıfı
+  isteğin eylemiyle bağdaşmıyorsa (engellenen bir `DELETE` "veri sızdırma" olamaz) bağdaşan sınıflar
+  arasından en olası olanı seçilir: `DELETE` → toplu silme / fidye yazılımı, `WRITE` → fidye yazılımı /
+  kimlik bilgisi kötüye kullanımı. Tür, uygulanacak yanıtı (ör. kova kilidi) belirler.
 - **Açıklamalar (`reasons`)**: kural açıklamaları, sınıflandırıcı sonucu ve güveni, anomali skoru (IF ve
   AE bileşenleriyle), benign ortalamadan en çok sapan 3 özellik (|z| ≥ 2), ertelenen blok notu ve
   `Risk NN/100 -> verdict`.
@@ -310,10 +339,14 @@ Bu bir araştırma/eğitim prototipidir. Bilinen sınırlamalar:
   mevsimsellik). Modeller otomatik olarak yeniden eğitilmez; benign profil eskir. Periyodik yeniden eğitim
   ve yanlış pozitif oranının izlenmesi gerekir.
 - **Düşmanca atlatma (adversarial evasion).** Pencereyi ve eşikleri bilen sabırlı bir saldırgan "düşük ve
-  yavaş" hareket edebilir (ör. 5 dakikada 11 silme, saatlere yayılmış sızdırma), yüksek entropili
-  şifrelemeyi düşük entropili kodlamayla (base64 vb.) gizleyebilir veya birden çok anahtar/IP arasında yük
-  dağıtabilir. Açık kaynak olduğundan kurallar bilinir; ML katmanı ve kalıcılık mantığı bunu zorlaştırır
-  ama imkânsız kılmaz.
+  yavaş" hareket edebilir (ör. 5 dakikada 11 silme; saatte 40'ın altında silme DEL-003'ün altında kalır;
+  saatlere yayılmış sızdırma), yüksek entropili şifrelemeyi düşük entropili kodlamayla (base64 vb.)
+  gizleyebilir veya birden çok anahtar/IP arasında yük dağıtabilir. Yeni bir konumu tanıdık hâle getirmek
+  için ≥ 6 saate yayılmış, en az 10 *uyarısız* istek gerekir; buna sabreden bir saldırgan konum
+  sinyallerini yine de söndürebilir. 128 bayttan küçük nesnelerde entropi sinyali güvenilir değildir.
+  Açık kaynak olduğundan kurallar bilinir; ML katmanı ve kalıcılık mantığı bunu zorlaştırır ama imkânsız
+  kılmaz. Simülatör bu nedenle "önce bir istek at, sonra bekle" sızdırma ve okumalarla seyreltilmiş toplu
+  silme varyantlarını da içerir.
 - **NAT ve paylaşılan IP'ler.** Ofis NAT'ı, kurumsal vekil veya CGNAT arkasındaki birçok kullanıcı tek IP
   paylaşır. IP tabanlı özellikler (`ip_failures_window`, `ip_distinct_principals`) ve IP yasakları
   meşru kullanıcıları etkileyebilir (yanlış pozitif / toplu kilitlenme). Aynı şekilde VPN veya seyahat
@@ -323,8 +356,16 @@ Bu bir araştırma/eğitim prototipidir. Bilinen sınırlamalar:
   bir süre "yeni" görünür ve yeniden başlatma sırasında süren bir saldırının geçmişi unutulur. Yasaklar,
   uyarılar ve kilitler SQLite'ta kalıcıdır. Birden fazla ağ geçidi örneği durum paylaşmaz.
 - **Coğrafi bilgi.** Ülke yalnızca güvenilir bir vekilin `X-Geo-Country` başlığından gelir
-  (`JYM_TRUST_PROXY_HEADERS=true`); aksi hâlde ülke özellikleri ve ilgili kurallar devre dışı kalır.
+  (`JYM_TRUST_PROXY_HEADERS=true`); aksi hâlde ülke özellikleri ve ilgili kurallar devre dışı kalır
+  (`new_country` hep 0, `distinct_countries_window` 1 — eğitim dağılımının içinde; bu yüzden coğrafi bilgi
+  olmadan benign yanlış pozitifler artmaz, ama kimlik bilgisi kötüye kullanımı büyük ölçüde görünmez olur).
 - **İçerik görünürlüğü.** Entropi yalnızca ağ geçidinden geçen yazmalarda hesaplanır; depolamaya ağ
   geçidini atlayarak doğrudan yapılan erişimler görülmez (bu yüzden depolama ağ seviyesinde
   izole edilmelidir).
 - **Ölçek.** SQLite ve tek süreçlik durum küçük/orta ölçekli kurulumlar içindir.
+- **Depolama düzeyinde geri alma (rollback).** AAD bir blobu yalnızca `<bucket>/<key>` yoluna bağlar;
+  sürüm bilgisi taşımaz. Depolamaya yazma yetkisi olan biri (bulut sağlayıcı, sızmış MinIO/S3 kimliği)
+  aynı anahtarın **eski** bir blobunu geri yükleyebilir ve ağ geçidi bunu geçerli olarak sunar. Bloblar
+  nesneler arasında taşınamaz/takas edilemez; aynı nesnenin eski sürümüne dönüş ise tespit edilmez.
+  Boyutlar (olay `bytes_transferred`, listeleme `size`) doğrulanmış zarf uzunluğundan türetilir,
+  doğrulanmamış `jym-plaintext-size` meta verisinden değil.

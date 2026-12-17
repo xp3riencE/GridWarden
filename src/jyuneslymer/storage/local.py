@@ -49,6 +49,15 @@ _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_BINARY = getattr(os, "O_BINARY", 0)
 _MAX_META_BYTES = 64 * 1024
 _MAX_NAME_BYTES = 255  # NAME_MAX on common filesystems
+_DEFAULT_PATH_MAX = 4096  # PATH_MAX on Linux
+_PATH_MARGIN = 128  # room for temp-file names and the metadata sidecar
+
+
+def _path_max(root: Path) -> int:
+    try:
+        return int(os.pathconf(root, "PC_PATH_MAX"))
+    except (AttributeError, OSError, ValueError):
+        return _DEFAULT_PATH_MAX
 
 
 def _validate_metadata(metadata: dict[str, str] | None) -> dict[str, str]:
@@ -64,6 +73,13 @@ def _validate_metadata(metadata: dict[str, str] | None) -> dict[str, str]:
     return clean
 
 
+def _os_error(exc: OSError, message: str) -> StorageError:
+    """Map an unexpected ``OSError`` onto the storage error hierarchy."""
+    if exc.errno == errno.ENAMETOOLONG:
+        return InvalidName("object key too long for the local backend")
+    return StorageError(message)
+
+
 class LocalStorage(StorageBackend):
     """Stores objects as files below ``root``."""
 
@@ -77,6 +93,7 @@ class LocalStorage(StorageBackend):
         self._tmp_root = self._root / TMP_DIR
         self._meta_root.mkdir(exist_ok=True, mode=0o700)
         self._tmp_root.mkdir(exist_ok=True, mode=0o700)
+        self._max_path_bytes = max(256, _path_max(self._root) - _PATH_MARGIN)
         # Serialises mutations so directory pruning cannot race with writes.
         self._lock = threading.RLock()
 
@@ -103,6 +120,9 @@ class LocalStorage(StorageBackend):
         if any(len(part.encode("utf-8")) > _MAX_NAME_BYTES for part in key.split("/")):
             raise InvalidName("object key component too long for the local backend")
         path = bucket_dir / key
+        if len(os.fsencode(path)) > self._max_path_bytes:
+            # Valid key, but root + bucket + key would exceed PATH_MAX (ENAMETOOLONG).
+            raise InvalidName("object key too long for the local backend")
         resolved = path.resolve(strict=False)
         if resolved == bucket_dir or not resolved.is_relative_to(bucket_dir.resolve()):
             raise InvalidName(f"object key escapes bucket: {key!r}")
@@ -167,6 +187,8 @@ class LocalStorage(StorageBackend):
             st = path.lstat()
         except (FileNotFoundError, NotADirectoryError) as exc:
             raise ObjectNotFound(f"{bucket}/{key}") from exc
+        except OSError as exc:
+            raise _os_error(exc, f"failed to stat {bucket}/{key}") from exc
         if not stat.S_ISREG(st.st_mode):
             raise ObjectNotFound(f"{bucket}/{key}")
         return path, st
@@ -203,10 +225,20 @@ class LocalStorage(StorageBackend):
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             except (FileExistsError, NotADirectoryError) as exc:
                 raise InvalidName(f"object key conflicts with an existing object: {key!r}") from exc
-            # Re-check after creating directories (defence against concurrent symlink swaps).
-            path = self._object_path(bucket_dir, key)
-            if path.is_dir():
-                raise InvalidName(f"object key conflicts with an existing prefix: {key!r}")
+            except OSError as exc:
+                raise _os_error(exc, f"failed to write {bucket}/{key}") from exc
+            try:
+                # Re-check after creating directories (defence against concurrent symlink
+                # swaps).
+                path = self._object_path(bucket_dir, key)
+                if path.is_dir():
+                    raise InvalidName(f"object key conflicts with an existing prefix: {key!r}")
+            except (InvalidName, OSError) as exc:
+                # Do not leave the directories created above behind.
+                self._prune_empty_dirs(path.parent, bucket_dir)
+                if isinstance(exc, InvalidName):
+                    raise
+                raise _os_error(exc, f"failed to write {bucket}/{key}") from exc
 
             meta_path = self._meta_path(bucket, key)
             meta_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -278,12 +310,17 @@ class LocalStorage(StorageBackend):
                 if stat.S_ISREG(st.st_mode):
                     yield full.relative_to(bucket_dir).as_posix()
 
-    def list_objects(self, bucket: str, prefix: str = "", limit: int = 1000) -> list[ObjectInfo]:
-        """List objects sorted by key, filtered by ``prefix``, at most ``limit`` entries."""
+    def list_objects(
+        self, bucket: str, prefix: str = "", limit: int = 1000, start_after: str = ""
+    ) -> list[ObjectInfo]:
+        """Objects sorted by key, filtered by ``prefix``, with keys > ``start_after``,
+        at most ``limit`` entries."""
         if limit < 0:
             raise ValueError("limit must be >= 0")
         if not isinstance(prefix, str) or "\x00" in prefix or "\\" in prefix:
             raise InvalidName("invalid prefix")
+        if not isinstance(start_after, str) or "\x00" in start_after:
+            raise InvalidName("invalid start_after")
         bucket_dir = self._require_bucket(bucket)
         if limit == 0:
             return []
@@ -300,7 +337,10 @@ class LocalStorage(StorageBackend):
             if not start.is_dir() or start.is_symlink():
                 return []
 
-        keys = sorted(k for k in self._walk_keys(bucket_dir, start) if k.startswith(prefix))
+        keys = sorted(
+            k for k in self._walk_keys(bucket_dir, start)
+            if k.startswith(prefix) and k > start_after
+        )
         result: list[ObjectInfo] = []
         for key in keys:
             if len(result) >= limit:

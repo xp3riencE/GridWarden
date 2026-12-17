@@ -346,3 +346,106 @@ def test_failed_auth_does_not_preload_suspicion_on_claimed_key() -> None:
     assert tracker.prior(attacker_retry) == 1
     tracker.record(read(2, principal=victim))  # verified activity still counts per key
     assert tracker.prior(read(3, principal=victim, ip="192.0.2.99")) == 1
+
+
+# ----------------------------------------------------------------------------- review fixes
+def _hot(p_attack: float, top: AttackType = AttackType.DATA_EXFILTRATION,
+         anomaly: float = 0.3, **probs: float) -> _MlScores:
+    return _MlScores(p_attack=p_attack, anomaly=anomaly, anomaly_if=anomaly,
+                     anomaly_ae=anomaly, top_class=top, top_conf=p_attack,
+                     probs={"normal": 1 - p_attack, top.value: p_attack, **probs})
+
+
+def _established_engine(tmp_path: Path) -> DetectionEngine:
+    engine = DetectionEngine(make_settings(tmp_path))
+    for i in range(30):
+        engine.evaluate(read(i))
+    return engine
+
+
+def test_alerted_requests_do_not_build_location_trust(tmp_path: Path,
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    # Regression (prime then wait): only requests the engine allowed without an alert count
+    # towards trusting a new location.
+    engine = _established_engine(tmp_path)
+    engine.install_models(object())  # type: ignore[arg-type]  # scoring is patched
+    monkeypatch.setattr(DetectionEngine, "_score_one", classmethod(lambda c, b, f: _hot(0.7)))
+    monkeypatch.setattr(engine_mod, "_top_deviations", lambda f, b: [])
+    attacker = "203.0.113.66"
+    t = T0 + timedelta(days=1)
+    for i in range(30):  # every request from there raises an alert
+        ev = read(0, ip=attacker).model_copy(update={"timestamp": t + timedelta(minutes=20 * i)})
+        assert engine.evaluate(ev).verdict is not Verdict.ALLOW
+    later = read(0, ip=attacker).model_copy(update={"timestamp": t + timedelta(hours=20)})
+    assert engine.evaluate(later).features["new_ip"] == 1.0
+
+
+def test_clean_requests_build_location_trust(tmp_path: Path) -> None:
+    engine = _established_engine(tmp_path)  # rules-only: plain reads are allowed
+    t = T0 + timedelta(days=1)
+    office = "203.0.113.80"
+    for i in range(14):
+        ev = read(i, ip=office).model_copy(update={"timestamp": t + timedelta(minutes=30 * i)})
+        engine.evaluate(ev)
+    later = read(0, ip=office).model_copy(update={"timestamp": t + timedelta(hours=8)})
+    assert engine.evaluate(later).features["new_ip"] == 0.0
+
+
+def test_persistent_alerts_from_untrusted_location_escalate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = _established_engine(tmp_path)
+    engine.install_models(object())  # type: ignore[arg-type]
+    monkeypatch.setattr(DetectionEngine, "_score_one", classmethod(lambda c, b, f: _hot(0.65)))
+    monkeypatch.setattr(engine_mod, "_top_deviations", lambda f, b: [])
+    t = T0 + timedelta(days=1)
+    verdicts = []
+    for i in range(8):
+        ev = read(i, ip="203.0.113.66").model_copy(
+            update={"timestamp": t + timedelta(seconds=20 * i)})
+        verdicts.append(engine.evaluate(ev))
+    # ESCALATION_MIN_PRIOR earlier alerts, then the next one escalates
+    assert [d.verdict for d in verdicts[:5]] == [Verdict.ALERT] * 5
+    assert verdicts[5].verdict is Verdict.BLOCK
+    assert any(r.startswith("Escalated") for r in verdicts[5].reasons)
+    # The same stream from the key's usual address is not escalated.
+    home = DetectionEngine(make_settings(tmp_path))
+    home.install_models(object())  # type: ignore[arg-type]
+    out = [home.evaluate(read(i)) for i in range(40)]
+    assert all(d.verdict is Verdict.ALERT for d in out)
+
+
+def test_blocked_delete_is_never_attributed_to_exfiltration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The attribution decides containment: a destructive attack locks the bucket.
+    engine = DetectionEngine(make_settings(tmp_path))
+    engine.install_models(object())  # type: ignore[arg-type]
+    scores = _hot(0.99, anomaly=0.95, mass_deletion=0.004, ransomware=0.001)
+    monkeypatch.setattr(DetectionEngine, "_score_one", classmethod(lambda c, b, f: scores))
+    monkeypatch.setattr(engine_mod, "_top_deviations", lambda f, b: [])
+    dets = [engine.evaluate(AccessEvent(timestamp=T0 + timedelta(seconds=i),
+                                        principal="0123456789ab", source_ip="192.0.2.10",
+                                        action=Action.DELETE, bucket="finance",
+                                        object_key=f"doc-{i}"))
+            for i in range(4)]
+    assert dets[-1].verdict is Verdict.BLOCK
+    assert dets[-1].attack_type is AttackType.MASS_DELETION
+    reads = engine.evaluate(read(99))
+    assert reads.attack_type is AttackType.DATA_EXFILTRATION
+
+
+def test_evaluate_many_matches_evaluate_across_trust_transitions(tmp_path: Path) -> None:
+    # Verdict feedback is applied per chunk in evaluate_many; trust only counts verdicts
+    # older than TRUST_CONFIRM_LAG, so both paths agree even when a location becomes
+    # trusted in the middle of the batch.
+    events = [read(i) for i in range(30)]
+    t = T0 + timedelta(days=1)
+    events += [read(i, ip="203.0.113.80").model_copy(
+        update={"timestamp": t + timedelta(minutes=17 * i)}) for i in range(60)]
+    one = DetectionEngine(make_settings(tmp_path))
+    many = DetectionEngine(make_settings(tmp_path))
+    a = [one.evaluate(ev) for ev in events]
+    b = many.evaluate_many(events)
+    assert [d.features["new_ip"] for d in a] == [d.features["new_ip"] for d in b]
+    assert {d.features["new_ip"] for d in a[30:]} == {0.0, 1.0}

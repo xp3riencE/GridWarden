@@ -151,7 +151,9 @@ def test_crud_round_trip_with_encryption_at_rest(client: TestClient) -> None:
         ("hr/payroll.csv", len(plaintext))
     ]
     assert client.get("/v1/buckets/finance/objects?prefix=zzz", headers=hdr(key)).json() == {
-        "objects": []
+        "objects": [],
+        "is_truncated": False,
+        "next_start_after": None,
     }
 
     assert client.delete(obj("finance", "hr/payroll.csv"), headers=hdr(key)).status_code == 204

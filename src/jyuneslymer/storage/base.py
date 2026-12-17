@@ -88,8 +88,17 @@ class StorageBackend(ABC):
 
     @abstractmethod
     def list_objects(
-        self, bucket: str, prefix: str = "", limit: int = 1000
-    ) -> list[ObjectInfo]: ...
+        self, bucket: str, prefix: str = "", limit: int = 1000, start_after: str = ""
+    ) -> list[ObjectInfo]:
+        """Objects sorted by key, filtered by ``prefix``, with keys > ``start_after``."""
+
+    def validate_bucket_name(self, bucket: str) -> None:
+        """Raise :class:`InvalidName` if ``bucket`` is not usable on this backend.
+
+        The default accepts every name :func:`validate_bucket` accepts; backends with a
+        stricter limit (e.g. S3 with a bucket prefix) override it.
+        """
+        validate_bucket(bucket)
 
     def healthy(self) -> bool:
         return True

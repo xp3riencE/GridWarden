@@ -99,8 +99,8 @@ Ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ve [docs/DETECTION.md
 - **Gerçek zamanlı engelleme**: karar depolamaya dokunmadan önce verilir; referans ölçümde toplu yeniden oynatmada olay başına ~0.5 ms tespit süresi.
 - **Hibrit yapay zekâ**: açıklanabilir kurallar + IsolationForest/autoencoder anomali tespiti + çok sınıflı
   saldırı sınıflandırıcısı; her kararın insan-okunur gerekçesi (`reasons`).
-- **Zarf şifreleme**: AES-256-GCM, nesne başına DEK, nesne yoluna bağlı doğrulanmış veri (blob takası
-  imkânsız), içerik özeti doğrulaması.
+- **Zarf şifreleme**: AES-256-GCM, nesne başına DEK, nesne yoluna bağlı doğrulanmış veri (bloblar nesneler
+  arasında taşınamaz/takas edilemez); depolamada düz metnin hiçbir özeti tutulmaz.
 - **Otomatik yanıt**: IP ve anahtar yasakları (TTL), ele geçirilmiş anahtar iptali, fidye yazılımı ve toplu
   silmede kova kilidi, webhook bildirimleri, uyarı tekilleştirme.
 - **Güvenlik operasyon panosu**: KPI'lar, zaman çizelgesi, uyarılar, yasaklar, kilitler, anahtarlar, model durumu.
@@ -232,7 +232,7 @@ Tüm ayarlar `JYM_` önekli ortam değişkenleriyle (veya çalışma dizinindeki
 | **Genel** | | |
 | `JYM_DATA_DIR` | `data` | SQLite veritabanı, yerel nesneler, modeller, `master.key`, `admin.token` |
 | `JYM_MODEL_DIR` | `<data_dir>/models` | Model dosyaları ve `report.json` (yalnızca servis tarafından yazılabilir olmalı) |
-| `JYM_LOG_LEVEL` | `INFO` | Log seviyesi |
+| `JYM_LOG_LEVEL` | `INFO` | Ağ geçidi ve uvicorn log seviyesi (`DEBUG`, `INFO`, `WARNING`/`WARN`, `ERROR`, `CRITICAL`) |
 | **Depolama** | | |
 | `JYM_STORAGE_BACKEND` | `local` | `local` veya `s3` |
 | `JYM_LOCAL_STORAGE_ROOT` | `<data_dir>/objects` | Yerel arka uç dizini |
@@ -240,7 +240,7 @@ Tüm ayarlar `JYM_` önekli ortam değişkenleriyle (veya çalışma dizinindeki
 | `JYM_S3_REGION` | `us-east-1` | S3 bölgesi |
 | `JYM_S3_ACCESS_KEY` | — | S3 erişim anahtarı (gizli) |
 | `JYM_S3_SECRET_KEY` | — | S3 gizli anahtarı (gizli) |
-| `JYM_S3_BUCKET_PREFIX` | `""` | Arka uçtaki her kova adının önüne eklenir |
+| `JYM_S3_BUCKET_PREFIX` | `""` | Arka uçtaki her kova adının önüne eklenir (kova adları en fazla 63 − önek uzunluğu karakter olabilir) |
 | **Şifreleme** | | |
 | `JYM_MASTER_KEY` | — | Url-safe base64, 32 bayt (`jyuneslymer keygen`). Yoksa `<data_dir>/master.key` üretilir. **Yedekleyin.** |
 | **Ağ geçidi / kimlik doğrulama** | | |
@@ -249,6 +249,8 @@ Tüm ayarlar `JYM_` önekli ortam değişkenleriyle (veya çalışma dizinindeki
 | `JYM_ADMIN_TOKEN` | — | `/admin/*` ve pano için. Yoksa admin API 503 döner; `jyuneslymer serve` bir tane üretir |
 | `JYM_TRUST_PROXY_HEADERS` | `false` | `X-Forwarded-For` / `X-Geo-Country` başlıklarına güven (yalnızca güvenilir vekil arkasında veya demo) |
 | `JYM_MAX_OBJECT_SIZE` | `104857600` | Bayt cinsinden en büyük nesne (100 MiB) |
+| `JYM_MAX_BUFFERED_UPLOAD_BYTES` | `536870912` | Eşzamanlı tüm yüklemelerin bellekte tamponlayabileceği toplam bayt (512 MiB; en az `JYM_MAX_OBJECT_SIZE`); aşılırsa 503 + `Retry-After`. Tepe bellek kabaca bu değerin 3 katıdır |
+| `JYM_UPLOAD_TIMEOUT_SECONDS` | `300` | Bir yükleme gövdesinin gönderilmesi için azami süre (0 = sınırsız); aşılırsa 408 |
 | `JYM_ALLOWED_ORIGINS` | `[]` | Pano/API için CORS kökenleri (JSON liste) |
 | **Tespit** | | |
 | `JYM_WINDOW_SECONDS` | `300` | Davranışsal özellikler için kayan pencere |
@@ -297,8 +299,9 @@ Metrikler `jyuneslymer train` ile üretilir: modeller 3 simüle günde eğitilir
 (kurallar + ML + füzyon) üzerinden değerlendirilir. Rapor `data/models/report.json` dosyasına yazılır ve
 `jyuneslymer evaluate` ya da `GET /admin/model` ile görüntülenir.
 
-> **Referans çalıştırma** — 2026-12-16, varsayılan ayarlar, scikit-learn 1.10.0, Python 3.13,
-> özellik sürümü 2. Değerlendirme: 124 168 olay (103 510 benign), saldırı türü başına 20 oturum.
+> **Referans çalıştırma** — 2026-12-17, varsayılan ayarlar, scikit-learn 1.10.0, Python 3.13,
+> özellik sürümü 3. Değerlendirme: 125 079 olay (103 510 benign), saldırı türü başına 20 oturum
+> ("önce bir istek at, sonra bekle" sızdırma ve okumalarla seyreltilmiş toplu silme varyantları dahil).
 > Kod geliştikçe sayılar değişebilir; kendi ortamınızda `jyuneslymer train` çalıştırarak güncelleyin.
 > **Bu sayılar simülatöre göredir; gerçek trafikteki başarımı göstermez.**
 
@@ -306,25 +309,25 @@ Benign (meşru) trafik:
 
 | Metrik | Değer | Hedef |
 | ------ | ----- | ----- |
-| Uyarı oranı (alert) | %0.43 | < %3 |
-| Engelleme oranı (block) — yanlış pozitif | %0.22 | < %0.5 |
-| Anomali skoru ≥ 0.7 oranı | %0.68 | < %2 |
-| Sınıflandırıcı macro F1 | 0.961 | — |
-| Tespit süresi (olay başına, canlı / toplu) | ~0.9 ms / ~0.13 ms | — |
+| Uyarı oranı (alert) | %0.70 | < %3 |
+| Engelleme oranı (block) — yanlış pozitif | %0.26 | < %0.5 |
+| Anomali skoru ≥ 0.7 oranı | %0.48 | < %2 |
+| Sınıflandırıcı macro F1 | 0.960 | — |
+| Tespit süresi (olay başına, canlı / toplu) | ~0.9 ms / ~0.14 ms | — |
 
 Saldırılar:
 
 | Saldırı türü | Engellenen oturum | Olay düzeyinde tespit | Olay recall (block) | İlk bloktan önceki olay (medyan) | Sınıflandırıcı F1 |
 | ------------ | ----------------- | --------------------- | ------------------- | -------------------------------- | ----------------- |
-| Kaba kuvvet (`brute_force`) | 20/20 | %100 | %98.7 | 2 | 0.995 |
-| Veri sızdırma (`data_exfiltration`) | 20/20 | %100 | %94.6 | 2 | 0.940 |
+| Kaba kuvvet (`brute_force`) | 20/20 | %100 | %98.7 | 2 | 0.997 |
+| Veri sızdırma (`data_exfiltration`) | 19/20 | %95 | %90.2 | 3 | 0.926 |
 | Numaralandırma (`enumeration`) | 20/20 | %100 | %99.0 | 2 | 0.993 |
-| Fidye yazılımı (`ransomware`) | 20/20 | %100 | %95.2 | 5 | 0.953 |
-| Toplu silme (`mass_deletion`) | 20/20 | %100 | %98.6 | 2 | 0.974 |
-| Kimlik bilgisi kötüye kullanımı (`credential_misuse`) | 19/20 | %95 | %95.5 | 1 | 0.874 |
+| Fidye yazılımı (`ransomware`) | 20/20 | %100 | %94.6 | 5 | 0.952 |
+| Toplu silme (`mass_deletion`) | 20/20 | %100 | %93.0 | 3.5 | 0.954 |
+| Kimlik bilgisi kötüye kullanımı (`credential_misuse`) | 20/20 | %100 | %97.7 | 1 | 0.903 |
 
 "Olay düzeyinde tespit" = en az bir isteği engellenen saldırı oturumlarının oranı. Eğitim bu makinede
-4 çekirdekli bir makinede yaklaşık 48 saniye sürdü. Yöntem ve sınırlamalar: [docs/DETECTION.md](docs/DETECTION.md).
+4 çekirdekli bir makinede yaklaşık 47 saniye sürdü. Yöntem ve sınırlamalar: [docs/DETECTION.md](docs/DETECTION.md).
 
 ## Yol haritası
 
@@ -354,7 +357,9 @@ bildirim süreciyle iletin. Değişiklikler [CHANGELOG.md](CHANGELOG.md) dosyas�
 
 ## Lisans
 
-[MIT](LICENSE) © 2026 JyuneslyMer contributors
+[MIT](LICENSE) © 2026 [xp3riencE](https://github.com/xp3riencE)
+
+JyuneslyMer, [xp3riencE](https://github.com/xp3riencE) tarafından geliştirilmiştir. Projeyi beğendiyseniz ⭐ vermeyi unutmayın!
 
 ## Sorumluluk reddi
 

@@ -122,6 +122,9 @@ class RuleThresholds:
     deletes_high: int = 20
     deletes_high_ratio: float = 0.5
     deletes_any_ratio_high: int = 40
+    # Long-window budget (deletes in the last hour, any ratio): interleaving cheap reads
+    # with deletes dilutes the window ratios above but not this absolute count.
+    deletes_long_window_high: int = 40
     # ransomware (overwriting what was just read with ciphertext)
     ransom_overwrites_medium: int = 4
     ransom_overwrites_high: int = 6
@@ -179,10 +182,21 @@ class RuleEngine:
     def __init__(self, thresholds: RuleThresholds | None = None) -> None:
         self.thresholds = thresholds or RuleThresholds()
 
-    def evaluate(self, event: AccessEvent, features: Mapping[str, float]) -> list[RuleHit]:
-        """Return the rules that fire for ``event``, most severe first."""
+    def evaluate(
+        self,
+        event: AccessEvent,
+        features: Mapping[str, float],
+        context: Mapping[str, float] | None = None,
+    ) -> list[RuleHit]:
+        """Return the rules that fire for ``event``, most severe first.
+
+        ``context`` carries long-horizon counters from
+        :meth:`~jyuneslymer.features.FeatureExtractor.observe_with_context` (rules that
+        need them are skipped without it).
+        """
         t = self.thresholds
         f = features
+        ctx = context or {}
         c = window_counts(f)
         hits: list[RuleHit] = []
 
@@ -231,6 +245,12 @@ class RuleEngine:
             hits.append(_hit("DEL-002", Severity.HIGH, AttackType.MASS_DELETION,
                              f"Mass deletion: {_n(deletes)} objects deleted in the window "
                              f"({delete_ratio:.0%} of requests)"))
+        elif (event.action is Action.DELETE
+                and ctx.get("deletes_long_window", 0.0) >= t.deletes_long_window_high):
+            long_deletes = ctx["deletes_long_window"]
+            hits.append(_hit("DEL-003", Severity.HIGH, AttackType.MASS_DELETION,
+                             f"Sustained deletion: {_n(long_deletes)} objects deleted in the "
+                             "last hour"))
         elif deletes >= t.deletes_medium and delete_ratio >= t.deletes_medium_ratio:
             hits.append(_hit("DEL-001", Severity.MEDIUM, AttackType.MASS_DELETION,
                              f"Unusual deletion burst: {_n(deletes)} deletes in the window "
@@ -288,8 +308,11 @@ class RuleEngine:
         list_ratio = f.get("list_ratio", 0.0)
         failure_ratio = f.get("failure_ratio", 0.0)
         if not is_auth:
+            # A new IP alone is weak evidence (office NAT pools, ISP changes stay "new"
+            # until trusted): it needs some failing requests, as in ENU-001.
             if lists >= t.enum_lists_high and list_ratio >= t.enum_lists_ratio and (
-                    new_location or failure_ratio >= t.enum_failure_ratio):
+                    new_country or failure_ratio >= t.enum_failure_ratio
+                    or (new_ip and failure_ratio >= t.enum_new_ip_failure_ratio)):
                 hits.append(_hit("ENU-002", Severity.HIGH, AttackType.ENUMERATION,
                                  f"Namespace enumeration: {_n(lists)} listings in the window "
                                  f"({failure_ratio:.0%} failing)"))

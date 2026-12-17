@@ -119,7 +119,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         factory=True,
         host=host,
         port=port,
-        log_level=settings.log_level.lower(),
+        log_level=normalize_log_level(settings.log_level, warn=False).lower(),
         proxy_headers=False,  # client IP handling is governed by JYM_TRUST_PROXY_HEADERS
         server_header=False,
     )
@@ -471,12 +471,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_LOG_LEVEL_ALIASES = {"WARN": "WARNING", "FATAL": "CRITICAL"}
+_LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+
+
+def normalize_log_level(value: str | None, default: str = "INFO", *, warn: bool = True) -> str:
+    """A ``JYM_LOG_LEVEL`` value as a level name both logging and uvicorn accept."""
+    name = (value or "").strip().upper()
+    name = _LOG_LEVEL_ALIASES.get(name, name)
+    if name not in _LOG_LEVELS:
+        if value and warn:
+            _err(f"warning: unknown log level {value!r}; using {default}")
+        return default
+    return name
+
+
+def _configured_log_level() -> str:
+    try:
+        return normalize_log_level(Settings().log_level)
+    except Exception:  # invalid settings are reported by the command itself
+        return "INFO"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     level = logging.DEBUG if args.verbose else logging.WARNING
     if args.command in ("serve", "train"):
-        level = logging.DEBUG if args.verbose else logging.INFO
+        # JYM_LOG_LEVEL governs the gateway's own loggers too (not only uvicorn's).
+        level = logging.DEBUG if args.verbose else getattr(logging, _configured_log_level())
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         return int(args.func(args))

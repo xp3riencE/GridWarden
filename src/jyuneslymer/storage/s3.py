@@ -129,6 +129,13 @@ class S3Storage(StorageBackend):
             raise InvalidName(f"bucket name too long with prefix: {full!r}")
         return full
 
+    def validate_bucket_name(self, bucket: str) -> None:
+        self._bucket(bucket)
+
+    @property
+    def max_bucket_name_length(self) -> int:
+        return _MAX_BUCKET_LEN - len(self._prefix)
+
     def _translate(self, exc: Exception, bucket: str, key: str | None = None) -> StorageError:
         """Map a boto exception onto our error hierarchy (no secrets in messages)."""
         if isinstance(exc, self._client_error):
@@ -236,11 +243,15 @@ class S3Storage(StorageBackend):
         except self._errors() as exc:
             raise self._translate(exc, bucket, key) from exc
 
-    def list_objects(self, bucket: str, prefix: str = "", limit: int = 1000) -> list[ObjectInfo]:
+    def list_objects(
+        self, bucket: str, prefix: str = "", limit: int = 1000, start_after: str = ""
+    ) -> list[ObjectInfo]:
         if limit < 0:
             raise ValueError("limit must be >= 0")
         if not isinstance(prefix, str) or "\x00" in prefix:
             raise InvalidName("invalid prefix")
+        if not isinstance(start_after, str) or "\x00" in start_after:
+            raise InvalidName("invalid start_after")
         full = self._bucket(bucket)
         result: list[ObjectInfo] = []
         if limit == 0:
@@ -256,6 +267,8 @@ class S3Storage(StorageBackend):
                 }
                 if token:
                     params["ContinuationToken"] = token
+                elif start_after:
+                    params["StartAfter"] = start_after
                 resp = self._client.list_objects_v2(**params)
                 for item in resp.get("Contents") or []:
                     if len(result) >= limit:

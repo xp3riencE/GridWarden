@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     admin_token: SecretStr | None = None  # required for /admin/* and the dashboard
     trust_proxy_headers: bool = False  # honour X-Forwarded-For / X-Geo-Country
     max_object_size: int = 100 * 1024 * 1024  # bytes
+    # Upper bound for request bodies buffered by all concurrent uploads together. Uploads
+    # are buffered in memory (detection needs the whole payload before it is stored); peak
+    # memory is roughly 3x this value. Uploads beyond the budget get 503 + Retry-After.
+    max_buffered_upload_bytes: int = 512 * 1024 * 1024
+    # Maximum time a client may take to send an upload body (seconds); 0 disables.
+    upload_timeout_seconds: float = 300.0
 
     # --- detection -------------------------------------------------------------------------
     window_seconds: int = 300  # sliding window for behavioural features

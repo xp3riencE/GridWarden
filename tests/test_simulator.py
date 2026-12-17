@@ -200,7 +200,13 @@ def test_scenarios_are_labelled_and_chronological(attack: AttackType, normal_ctx
         assert session
         assert all(e.label is attack for e in session)
         stamps = [e.timestamp for e in session]
-        assert stamps == sorted(stamps) and stamps[0] >= at
+        assert stamps == sorted(stamps)
+        if attack is AttackType.DATA_EXFILTRATION and stamps[0] < at:
+            # "prime then wait": one request from the attacker's location 1-3 h earlier
+            assert at - stamps[0] <= timedelta(hours=3)
+            assert stamps[1] >= at and stamps[1] - stamps[0] > timedelta(hours=1)
+        else:
+            assert stamps[0] >= at
         assert all(e.timestamp.tzinfo is not None for e in session)
 
 
@@ -275,8 +281,21 @@ def test_mass_deletion_signature(normal_ctx) -> None:
         deletes = [e for e in session if e.action is Action.DELETE]
         assert len(deletes) >= 40
         assert len({(e.bucket, e.object_key) for e in deletes}) == len(deletes)
-        assert len(deletes) / len(session) > 0.85
+        reads = [e for e in session if e.action is Action.READ]
+        if reads:  # diluted variant: cheap reads interleaved to keep the delete ratio low
+            assert 2 * len(deletes) <= len(reads) <= 4 * len(deletes)
+        else:
+            assert len(deletes) / len(session) > 0.85
         assert len({e.principal for e in session}) == 1
+
+
+def test_scenarios_include_evasive_variants(normal_ctx) -> None:
+    _, ctx = normal_ctx
+    at = ctx.window_start + timedelta(hours=14)
+    exfil = _sessions(AttackType.DATA_EXFILTRATION, ctx, n=20)
+    assert any(s[0].timestamp < at for s in exfil), "no 'prime then wait' exfiltration"
+    deletion = _sessions(AttackType.MASS_DELETION, ctx, n=20)
+    assert any(any(e.action is Action.READ for e in s) for s in deletion), "no diluted deletion"
 
 
 def test_credential_misuse_signature(normal_ctx, dataset: list[AccessEvent]) -> None:

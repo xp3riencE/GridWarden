@@ -46,12 +46,15 @@ class ObjectStored(BaseModel):
 
 class ObjectListing(BaseModel):
     key: str
-    size: int  # plaintext size when known (objects written through the gateway)
+    size: int  # plaintext size (derived from the authenticated envelope length)
     last_modified: datetime | None = None
 
 
 class ObjectList(BaseModel):
     objects: list[ObjectListing]
+    # True when more objects match: request the next page with start_after=next_start_after.
+    is_truncated: bool = False
+    next_start_after: str | None = None
 
 
 # --------------------------------------------------------------------------- admin API

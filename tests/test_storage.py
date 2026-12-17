@@ -487,3 +487,25 @@ def test_create_storage_s3(tmp_path: Path) -> None:
 def test_overlong_component_on_read(store: LocalStorage) -> None:
     with pytest.raises(InvalidName):
         store.get_object("data", "a/" + "y" * 256)
+
+
+def test_local_list_start_after(store: LocalStorage) -> None:
+    for k in ("a/1", "a/2", "a/3", "b/1"):
+        store.put_object("data", k, b"x")
+    assert [o.key for o in store.list_objects("data", prefix="a/", start_after="a/1")] == [
+        "a/2", "a/3"]
+    assert [o.key for o in store.list_objects("data", start_after="a/3", limit=5)] == ["b/1"]
+
+
+def test_local_rejects_keys_beyond_path_max(tmp_path: Path) -> None:
+    # Regression: a valid 1023-character key of 4-byte characters exceeds PATH_MAX under a
+    # long root; the OSError(ENAMETOOLONG) escaped as a 500 and left directories behind.
+    s = LocalStorage(tmp_path / ("deep-" * 40))
+    bucket = "b" * 63
+    s.ensure_bucket(bucket)
+    key = "/".join(["\U0001f600" * 63] * 16)
+    with pytest.raises(InvalidName):
+        s.put_object(bucket, key, b"x")
+    with pytest.raises(InvalidName):
+        s.head_object(bucket, key)
+    assert list((s.root / bucket).iterdir()) == []

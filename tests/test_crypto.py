@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import os
+import random
 import stat
 from pathlib import Path
 
@@ -12,7 +13,9 @@ from jyuneslymer.crypto import (
     MAGIC,
     DecryptionError,
     EnvelopeCipher,
+    byte_histogram,
     decode_master_key,
+    expected_uniform_entropy,
     generate_master_key,
     load_or_create_master_key,
     shannon_entropy,
@@ -174,12 +177,57 @@ def test_load_existing_master_key(tmp_path: Path) -> None:
 def test_entropy() -> None:
     assert shannon_entropy(b"") == 0.0
     assert shannon_entropy(b"\x00" * 4096) == pytest.approx(0.0, abs=1e-9)
-    assert shannon_entropy(b"ab" * 100) == pytest.approx(1.0)
+    assert shannon_entropy(b"ab" * 100, size_corrected=False) == pytest.approx(1.0)
+    assert shannon_entropy(bytes(range(256)) * 4, size_corrected=False) == pytest.approx(8.0)
     assert shannon_entropy(bytes(range(256)) * 4) == pytest.approx(8.0)
     assert shannon_entropy(os.urandom(65536)) > 7.9
     text = b"The quick brown fox jumps over the lazy dog. " * 50
     assert 3.0 < shannon_entropy(text) < 5.0
     assert 0.0 <= shannon_entropy(bytearray(b"xyz")) <= 8.0
+
+
+@pytest.mark.parametrize("size", [128, 256, 400, 1024, 3000])
+def test_entropy_of_small_random_payloads_is_size_corrected(size: int) -> None:
+    # Regression: the plain plug-in estimate of 400 random bytes is ~7.47 bits/byte, below
+    # HIGH_ENTROPY (7.5), so ransomware overwriting small files looked like plain text.
+    # The training data gives ciphertext 7.9-8.0 bits/byte at every size.
+    # Seeded data keeps the test deterministic; what matters is staying above HIGH_ENTROPY
+    # (7.5). Over 20k random 128-byte payloads the corrected minimum was ~7.64.
+    rng = random.Random(size)
+    payloads = [rng.randbytes(size) for _ in range(40)]
+    samples = [shannon_entropy(p) for p in payloads]
+    assert min(samples) > 7.6
+    assert sum(samples) / len(samples) > 7.93
+    raw = [shannon_entropy(p, size_corrected=False) for p in payloads]
+    assert sum(raw) / len(raw) < sum(samples) / len(samples)
+
+
+def test_entropy_of_small_text_stays_low() -> None:
+    line = b"Quarterly report line 3: revenue, costs and notes for the finance team.\n"
+    for size in (128, 400, 2000):
+        assert shannon_entropy((line * 40)[:size]) < 5.5
+
+
+def test_expected_uniform_entropy() -> None:
+    assert expected_uniform_entropy(1) == 0.0
+    assert expected_uniform_entropy(400) == pytest.approx(7.47, abs=0.02)
+    assert expected_uniform_entropy(70_000) == pytest.approx(7.997, abs=0.002)
+    assert expected_uniform_entropy(65_536) < expected_uniform_entropy(65_537) + 1e-3
+
+
+def test_entropy_memory_is_bounded() -> None:
+    # Regression: np.bincount widened the whole payload to int64 (8x the object size).
+    import tracemalloc
+
+    data = b"A" * (24 * 1024 * 1024)
+    assert byte_histogram(data)[ord("A")] == len(data)
+    tracemalloc.start()
+    try:
+        shannon_entropy(data)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 16 * 1024 * 1024, peak
 
 
 def test_ciphertext_has_high_entropy(cipher: EnvelopeCipher) -> None:

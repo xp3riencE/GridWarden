@@ -12,13 +12,30 @@ training and serving cannot drift apart.
 
 ``FEATURE_NAMES`` defines the vector layout. Changing it invalidates trained
 models; bump ``FEATURE_VERSION`` when you do.
+
+Location trust
+--------------
+Once a principal is established (``MIN_HISTORY`` events), a source IP or country it has
+not used before is *novel* (``new_ip`` / ``new_country`` = 1) until it has earned trust:
+at least ``TRUST_MIN_CLEAN_EVENTS`` *clean* requests from there that are older than
+``TRUST_CONFIRM_LAG`` seconds, the first of them at least ``TRUST_MIN_SECONDS`` ago. A
+request is clean when it succeeded and the detection engine let it through without an
+alert (:meth:`FeatureExtractor.confirm`); an extractor created with ``auto_trust=True``
+(training) treats every successful request as clean. A single request followed by a
+wait therefore no longer makes an attacker's location familiar, and locations seen only
+on alerted or blocked requests are never learned.
+
+The lag makes trust depend only on verdicts of requests at least ``TRUST_CONFIRM_LAG``
+seconds old, so batched evaluation (which learns verdicts a little later) computes the
+same features as one-by-one evaluation.
 """
 
 from __future__ import annotations
 
 import math
 import threading
-from collections import deque
+from bisect import insort
+from collections import OrderedDict, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -27,7 +44,7 @@ import numpy as np
 
 from .models import AccessEvent, Action, AttackType
 
-FEATURE_VERSION = 2
+FEATURE_VERSION = 3
 
 FEATURE_NAMES: tuple[str, ...] = (
     "rate_1m",  # principal events in the last 60 s (including this one)
@@ -51,7 +68,7 @@ FEATURE_NAMES: tuple[str, ...] = (
     "new_ip",  # 1 while this IP is new for an established principal (see NOVELTY_SECONDS)
     "new_country",  # 1 while this country is new for an established principal
     "distinct_ips_window",
-    "distinct_countries_window",
+    "distinct_countries_window",  # unknown (no geo information) counts as one "country"
     "log_event_bytes",
     "rate_vs_baseline",  # rate_window / (principal's EWMA rate + 1)
     "is_failure",
@@ -66,10 +83,17 @@ FEATURE_INDEX = {name: i for i, name in enumerate(FEATURE_NAMES)}
 
 HIGH_ENTROPY = 7.5  # bits/byte; compressed or encrypted data sits near 8.0
 MIN_HISTORY = 20  # events before a principal's location profile counts as established
-# A location first used by an already established principal stays "new" for this long, so
-# the whole hijacked session is flagged and not only its first request.
+# A location first used by an already established principal stays "new" at least this long
+# (so the whole hijacked session is flagged) and until it earned trust (see module doc).
 NOVELTY_SECONDS = 3600.0
+TRUST_MIN_CLEAN_EVENTS = 10  # clean requests from a novel location before it is trusted
+TRUST_MIN_SECONDS = 6 * 3600.0  # ... the first of them at least this long ago
+TRUST_CONFIRM_LAG = NOVELTY_SECONDS  # only clean requests at least this old count
+UNKNOWN_COUNTRY = "??"  # requests without geo information (no geo header / anonymiser)
 MAX_WINDOW_EVENTS = 5000  # memory bound per principal / IP
+MAX_LOCATIONS_PER_PRINCIPAL = 1024  # memory bound for known / novel locations
+LONG_WINDOW_SECONDS = 3600.0  # horizon of the long-window counters (rule context)
+MAX_LONG_WINDOW_EVENTS = 4096
 EWMA_ALPHA = 0.02
 
 
@@ -86,13 +110,38 @@ class _Rec:
 
 
 @dataclass(slots=True)
+class _Novelty:
+    """A location an established principal started using; novel until trusted."""
+
+    since: float  # first use (reset by failed authentications before the first success)
+    clean: list[float] = field(default_factory=list)  # oldest clean request times (<= N)
+
+    def trusted(self, now: float) -> bool:
+        clean = self.clean
+        return (
+            len(clean) >= TRUST_MIN_CLEAN_EVENTS
+            and clean[TRUST_MIN_CLEAN_EVENTS - 1] <= now - TRUST_CONFIRM_LAG
+            and clean[0] <= now - TRUST_MIN_SECONDS
+            and self.since <= now - NOVELTY_SECONDS
+        )
+
+    def add_clean(self, ts: float) -> None:
+        if len(self.clean) < TRUST_MIN_CLEAN_EVENTS:
+            insort(self.clean, ts)
+        elif ts < self.clean[-1]:  # out-of-order confirmation of an older request
+            insort(self.clean, ts)
+            self.clean.pop()
+
+
+@dataclass(slots=True)
 class _PrincipalState:
     window: deque[_Rec] = field(default_factory=lambda: deque(maxlen=MAX_WINDOW_EVENTS))
     ips: dict[str, int] = field(default_factory=dict)
     countries: dict[str, int] = field(default_factory=dict)
-    # location -> time it was first used after the principal became established
-    novel_ips: dict[str, float] = field(default_factory=dict)
-    novel_countries: dict[str, float] = field(default_factory=dict)
+    # locations first used after the principal became established, until trusted
+    novel_ips: dict[str, _Novelty] = field(default_factory=dict)
+    novel_countries: dict[str, _Novelty] = field(default_factory=dict)
+    deletes: deque[float] = field(default_factory=lambda: deque(maxlen=MAX_LONG_WINDOW_EVENTS))
     total: int = 0
     ewma_rate: float = 0.0
     last_ts: float = 0.0
@@ -109,6 +158,47 @@ def _ts(dt: datetime) -> float:
     return dt.timestamp()
 
 
+def _bounded_put(known: dict[str, int], novel: dict[str, _Novelty], key: str) -> None:
+    """Count a use of ``key`` in ``known``, keeping both maps within the memory bound.
+
+    Evicting a location forgets it completely (known *and* novel), so flooding a
+    principal with locations can only make locations look new again, never trusted.
+    """
+    known[key] = known.get(key, 0) + 1
+    if len(known) > MAX_LOCATIONS_PER_PRINCIPAL:
+        victim = min((k for k in known if k != key), key=known.__getitem__)
+        del known[victim]
+        novel.pop(victim, None)
+
+
+def _mark_novel(known: dict[str, int], novel: dict[str, _Novelty], key: str, now: float
+                ) -> None:
+    entry = novel.get(key)
+    if key not in known:
+        # Not yet used successfully: (re)start the novelty period. Failed authentications
+        # keep resetting it, so they cannot age a location into familiarity.
+        if entry is None:
+            if len(novel) >= MAX_LOCATIONS_PER_PRINCIPAL:
+                oldest = min(novel, key=lambda k: novel[k].since)
+                del novel[oldest]
+                known.pop(oldest, None)
+            novel[key] = _Novelty(since=now)
+        else:
+            entry.since = now
+
+
+def _is_novel(novel: dict[str, _Novelty], key: str | None, now: float) -> bool:
+    if key is None:
+        return False
+    entry = novel.get(key)
+    if entry is None:
+        return False
+    if entry.trusted(now):
+        del novel[key]
+        return False
+    return True
+
+
 class FeatureExtractor:
     """Thread-safe, stateful feature extractor.
 
@@ -117,13 +207,26 @@ class FeatureExtractor:
     are persisted elsewhere).
     """
 
-    def __init__(self, window_seconds: int = 300, max_principals: int = 100_000) -> None:
+    def __init__(
+        self,
+        window_seconds: int = 300,
+        max_principals: int = 100_000,
+        *,
+        auto_trust: bool = True,
+        max_ips: int | None = None,
+    ) -> None:
         if window_seconds <= 0:
             raise ValueError("window_seconds must be positive")
         self.window_seconds = window_seconds
         self.max_principals = max_principals
+        self.max_ips = max_ips if max_ips is not None else max_principals
+        # True: every successful request counts as clean for location trust (training);
+        # False: only requests passed to confirm() do (live engine, after its verdict).
+        self.auto_trust = auto_trust
         self._principals: dict[str, _PrincipalState] = {}
-        self._ips: dict[str, _IpState] = {}
+        # Per source IP, least recently seen first. Bounded on insert: unauthenticated
+        # requests all share one principal, so new IPs must not depend on new principals.
+        self._ips: OrderedDict[str, _IpState] = OrderedDict()
         self._lock = threading.Lock()
 
     def reset(self) -> None:
@@ -134,34 +237,67 @@ class FeatureExtractor:
     # ------------------------------------------------------------------ public API
     def observe(self, event: AccessEvent) -> dict[str, float]:
         with self._lock:
+            return self._observe(event)[0]
+
+    def observe_with_context(
+        self, event: AccessEvent
+    ) -> tuple[dict[str, float], dict[str, float]]:
+        """Like :meth:`observe`, plus long-horizon counters for the rules (not model input).
+
+        Context keys: ``deletes_long_window`` (successful deletes by the principal in the
+        last ``LONG_WINDOW_SECONDS``).
+        """
+        with self._lock:
             return self._observe(event)
+
+    def confirm(self, event: AccessEvent) -> None:
+        """Mark ``event`` as clean (allowed without alert) for location trust."""
+        if not event.success:
+            return
+        with self._lock:
+            ps = self._principals.get(event.principal)
+            if ps is None:
+                return
+            self._confirm(ps, event.source_ip, event.country, _ts(event.timestamp))
+
+    @staticmethod
+    def _confirm(ps: _PrincipalState, ip: str, country: str | None, ts: float) -> None:
+        entry = ps.novel_ips.get(ip)
+        if entry is not None:
+            entry.add_clean(ts)
+        if country is not None:
+            centry = ps.novel_countries.get(country)
+            if centry is not None:
+                centry.add_clean(ts)
 
     def observe_vector(self, event: AccessEvent) -> np.ndarray:
         return to_vector(self.observe(event))
 
     # ------------------------------------------------------------------ internals
     def _evict_if_needed(self) -> None:
-        # Crude memory guard: drop the least recently active principals / IPs.
+        # Crude memory guard: drop the least recently active principals.
         if len(self._principals) > self.max_principals:
             oldest = sorted(self._principals.items(), key=lambda kv: kv[1].last_ts)
             for name, _ in oldest[: len(oldest) // 10 or 1]:
                 del self._principals[name]
-        if len(self._ips) > self.max_principals:
-            stale = sorted(
-                self._ips.items(), key=lambda kv: kv[1].window[-1][0] if kv[1].window else 0.0
-            )
-            for ip, _ in stale[: len(stale) // 10 or 1]:
-                del self._ips[ip]
 
-    def _observe(self, ev: AccessEvent) -> dict[str, float]:
+    def _ip_state(self, ip: str) -> _IpState:
+        ist = self._ips.get(ip)
+        if ist is None:
+            while len(self._ips) >= max(1, self.max_ips):
+                self._ips.popitem(last=False)  # least recently seen
+            ist = self._ips[ip] = _IpState()
+        else:
+            self._ips.move_to_end(ip)
+        return ist
+
+    def _observe(self, ev: AccessEvent) -> tuple[dict[str, float], dict[str, float]]:
         now = _ts(ev.timestamp)
         ps = self._principals.get(ev.principal)
         if ps is None:
             self._evict_if_needed()
             ps = self._principals[ev.principal] = _PrincipalState()
-        ist = self._ips.get(ev.source_ip)
-        if ist is None:
-            ist = self._ips[ev.source_ip] = _IpState()
+        ist = self._ip_state(ev.source_ip)
 
         # Tolerate slightly out-of-order events: never move a principal's clock back.
         now = max(now, ps.last_ts)
@@ -170,16 +306,12 @@ class FeatureExtractor:
 
         # Location novelty is judged *before* recording this event.
         established = ps.total >= MIN_HISTORY
-        if established and ev.source_ip not in ps.ips:
-            ps.novel_ips[ev.source_ip] = now
-        if established and ev.country is not None and ev.country not in ps.countries:
-            ps.novel_countries[ev.country] = now
-        ip_since = ps.novel_ips.get(ev.source_ip)
-        new_ip = 1.0 if ip_since is not None and now - ip_since < NOVELTY_SECONDS else 0.0
-        country_since = ps.novel_countries.get(ev.country) if ev.country is not None else None
-        new_country = (
-            1.0 if country_since is not None and now - country_since < NOVELTY_SECONDS else 0.0
-        )
+        if established:
+            _mark_novel(ps.ips, ps.novel_ips, ev.source_ip, now)
+            if ev.country is not None:
+                _mark_novel(ps.countries, ps.novel_countries, ev.country, now)
+        new_ip = 1.0 if _is_novel(ps.novel_ips, ev.source_ip, now) else 0.0
+        new_country = 1.0 if _is_novel(ps.novel_countries, ev.country, now) else 0.0
 
         rec = _Rec(
             ts=now,
@@ -206,9 +338,14 @@ class FeatureExtractor:
         # could otherwise "pre-register" their location in the victim's profile with one
         # bad request and later use a stolen secret from there without looking new.
         if not (ev.action is Action.AUTH and not ev.success):
-            ps.ips[ev.source_ip] = ps.ips.get(ev.source_ip, 0) + 1
+            _bounded_put(ps.ips, ps.novel_ips, ev.source_ip)
             if ev.country is not None:
-                ps.countries[ev.country] = ps.countries.get(ev.country, 0) + 1
+                _bounded_put(ps.countries, ps.novel_countries, ev.country)
+        if ev.action is Action.DELETE and ev.success:
+            ps.deletes.append(now)
+        long_horizon = now - LONG_WINDOW_SECONDS
+        while ps.deletes and ps.deletes[0] < long_horizon:
+            ps.deletes.popleft()
 
         # ---- aggregate the principal window
         n = len(win)
@@ -241,8 +378,7 @@ class FeatureExtractor:
                 if r.entropy is not None:
                     write_entropies.append(r.entropy)
             ips.add(r.ip)
-            if r.country is not None:
-                countries.add(r.country)
+            countries.add(r.country if r.country is not None else UNKNOWN_COUNTRY)
 
         writes = counts[Action.WRITE]
         mean_entropy = float(np.mean(write_entropies)) if write_entropies else 0.0
@@ -296,7 +432,10 @@ class FeatureExtractor:
             "is_list": 1.0 if ev.action is Action.LIST else 0.0,
             "is_auth": 1.0 if ev.action is Action.AUTH else 0.0,
         }
-        return feats
+        if self.auto_trust and ev.success:
+            self._confirm(ps, ev.source_ip, ev.country, now)
+        context = {"deletes_long_window": float(len(ps.deletes))}
+        return feats, context
 
 
 def to_vector(features: dict[str, float]) -> np.ndarray:

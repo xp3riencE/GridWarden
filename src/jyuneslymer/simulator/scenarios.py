@@ -404,6 +404,9 @@ def data_exfiltration(
         ip, country = _attacker_origin(rng, ctx, exclude=_victim_countries(victim))
     agent = rng.choice(ATTACKER_AGENTS)
     variant = rng.choices(("smash_and_grab", "slow_drip", "targeted"), weights=(0.5, 0.3, 0.2))[0]
+    # "Prime then wait": one harmless request from the attacker's location an hour or more
+    # before the download, hoping the location is familiar by the time it matters.
+    primed = rng.random() < 0.3
 
     # Half of the keys are unrestricted, so every bucket is reachable.
     pool = ctx.all_objects() if rng.random() < 0.5 else ctx.objects_of(victim)
@@ -421,6 +424,13 @@ def data_exfiltration(
     clock = _clock(rng, start, mean_gap)
     events: list[AccessEvent] = []
     buckets = sorted({o.bucket for o in targets})
+    if primed and buckets:
+        lead = timedelta(minutes=rng.uniform(61.0, 180.0))
+        prime_at = max(ctx.window_start + timedelta(minutes=1), start - lead)
+        events.append(make_event(
+            rng, prime_at, principal=victim.principal, ip=ip, action=Action.LIST, label=label,
+            country=country, bucket=rng.choice(buckets), user_agent=agent,
+        ))
     for bucket in rng.sample(buckets, k=min(4, len(buckets))):
         events.append(make_event(
             rng, next(clock), principal=victim.principal, ip=ip, action=Action.LIST, label=label,
@@ -538,10 +548,15 @@ def mass_deletion(rng: random.Random, start: datetime, ctx: ScenarioContext) -> 
     else:
         ip, country = _attacker_origin(rng, ctx, exclude=_victim_countries(victim))
         agent = rng.choice(ATTACKER_AGENTS)
-    if rng.random() < 0.65:
+    variant = rng.choices(("burst", "paced", "diluted"), weights=(0.55, 0.25, 0.2))[0]
+    if variant == "burst":
         n, mean_gap = rng.randint(80, 400), rng.uniform(0.05, 0.5)
-    else:
+    elif variant == "paced":
         n, mean_gap = rng.randint(40, 120), rng.uniform(5.0, 25.0)
+    else:
+        # Deletes interleaved with cheap reads keep the delete *ratio* low.
+        n, mean_gap = rng.randint(60, 200), rng.uniform(2.0, 5.0)
+    reads_per_delete = rng.randint(2, 4) if variant == "diluted" else 0
     pool = ctx.objects_of(victim)
     targets = _sample_objects(rng, pool, min(n, len(pool)))
     clock = _clock(rng, start, mean_gap)
@@ -557,6 +572,12 @@ def mass_deletion(rng: random.Random, start: datetime, ctx: ScenarioContext) -> 
             events.append(make_event(
                 rng, next(clock), principal=victim.principal, ip=ip, action=Action.LIST,
                 label=label, country=country, bucket=obj.bucket, user_agent=agent,
+            ))
+        for decoy in _sample_objects(rng, pool, reads_per_delete):
+            events.append(make_event(
+                rng, next(clock), principal=victim.principal, ip=ip, action=Action.READ,
+                label=label, country=country, bucket=decoy.bucket, key=decoy.key,
+                nbytes=decoy.size, user_agent=agent,
             ))
         events.append(make_event(
             rng, next(clock), principal=victim.principal, ip=ip, action=Action.DELETE,

@@ -68,16 +68,26 @@ X-Admin-Token: <JYM_ADMIN_TOKEN>
 | `PUT`    | `/v1/buckets/{bucket}/objects/{key}`        | 201 `{"bucket","key","size"}` | Nesne yükle (ham gövde) |
 | `GET`    | `/v1/buckets/{bucket}/objects/{key}`        | 200 ham bayt (`application/octet-stream`) | Nesne indir |
 | `DELETE` | `/v1/buckets/{bucket}/objects/{key}`        | 204 | Nesne sil |
-| `GET`    | `/v1/buckets/{bucket}/objects?prefix=&limit=` | 200 `{"objects":[{"key","size","last_modified"}]}` | Listele |
+| `GET`    | `/v1/buckets/{bucket}/objects?prefix=&limit=&start_after=` | 200 `{"objects":[{"key","size","last_modified"}],"is_truncated","next_start_after"}` | Listele (sayfalı) |
 
 - `{key}` eğik çizgi içerebilir (`reports/2026/q1.pdf`), en fazla 1024 karakter. Kova adları S3
-  kurallarını izler (küçük harf, rakam, `.` ve `-`, 3–63 karakter).
-- `limit` 1–1000 (varsayılan 1000), `prefix` en fazla 1024 karakter.
+  kurallarını izler (küçük harf, rakam, `.` ve `-`, 3–63 karakter; `JYM_S3_BUCKET_PREFIX` ayarlıysa en
+  fazla 63 − önek uzunluğu). Arka ucun sınırını aşan adlar (önekle uzayan kova adı, yerel arka uçta
+  `PATH_MAX`'ı aşan anahtar yolu) her işlemde 400 döner.
+- `limit` 1–1000 (varsayılan 1000), `prefix` ve `start_after` en fazla 1024 karakter. Liste anahtar
+  sırasındadır; eşleşen nesne sayısı `limit`'i aşıyorsa `is_truncated: true` ve `next_start_after`
+  (sayfanın son anahtarı) döner — sonraki sayfa için `start_after=<next_start_after>` gönderin.
 - Yükleme boyutu `JYM_MAX_OBJECT_SIZE` (varsayılan 100 MiB) ile sınırlıdır. Kimlik doğrulama ve gövdeden
   bağımsız tüm kontroller **gövde okunmadan önce** yapılır; kimliği doğrulanmamış veya engellenmiş
-  istemciler ağ geçidine büyük yükler tamponlatamaz.
+  istemciler ağ geçidine büyük yükler tamponlatamaz. Eşzamanlı yüklemelerin toplam tamponu
+  `JYM_MAX_BUFFERED_UPLOAD_BYTES` ile (503), gövdenin gönderilme süresi `JYM_UPLOAD_TIMEOUT_SECONDS` ile
+  (408) sınırlıdır.
+- Gövde geldikten sonra, depolamaya yazmadan hemen önce yasaklar, anahtar iptali ve kova kilidi **yeniden**
+  kontrol edilir (silme ve kova oluşturmada da): gövde aktarılırken uygulanan bir sınırlandırma, önceden
+  yetkilendirilmiş bir yüklemeyle atlatılamaz.
 - Nesneler depolamaya gitmeden önce AES-256-GCM zarf şifrelemesiyle şifrelenir
-  (`aad = "<bucket>/<key>"`). Listede ve yanıtlarda `size` düz metin boyutudur.
+  (`aad = "<bucket>/<key>"`). Listede ve yanıtlarda `size` düz metin boyutudur (S3 arka ucunda da;
+  doğrulanmış zarf uzunluğundan türetilir).
 - İstek sırası: yasaklı IP → kimlik doğrulama → yasaklı principal → ad ve kova izin listesi →
   kilit / boyut / kova varlığı → **tespit + yanıt** → (BLOCK değilse) depolama işlemi.
 
@@ -86,7 +96,9 @@ X-Admin-Token: <JYM_ADMIN_TOKEN>
 | Kod | Gövde | Ne zaman |
 | --- | ----- | -------- |
 | 400 | `{"error":"invalid bucket or object name"}` | Geçersiz kova/nesne adı veya prefix |
-| 401 | `{"error":"authentication required"}` | Anahtar yok, hatalı, bilinmiyor veya iptal edilmiş |
+| 400 | `{"error":"incomplete request body"}` | İstemci yükleme sırasında bağlantıyı kesti (INFO olarak loglanır) |
+| 401 | `{"error":"authentication required"}` | Anahtar yok, hatalı, bilinmiyor veya iptal edilmiş (yükleme gövdesi beklenirken iptal edilmiş olması dahil) |
+| 408 | `{"error":"request body timeout"}` | Yükleme gövdesi `JYM_UPLOAD_TIMEOUT_SECONDS` içinde tamamlanmadı |
 | 403 | `{"error":"request blocked by security policy","event_id":"..."}` | Tespit motoru BLOCK verdi veya IP/principal yasaklı |
 | 403 | `{"error":"access to bucket denied"}` | Anahtarın `allowed_buckets` listesinde olmayan kova |
 | 404 | `{"error":"not found"}` | Kova veya nesne yok |
@@ -96,6 +108,7 @@ X-Admin-Token: <JYM_ADMIN_TOKEN>
 | 500 | `{"error":"internal server error"}` | Örn. bütünlük hatası (şifreli blob değiştirilmiş/taşınmış) |
 | 502 | `{"error":"storage backend error"}` | Depolama arka ucu hatası |
 | 503 | `{"error":"security check unavailable","event_id":"..."}` | Tespit motoru hata verdi → istek reddedilir (fail closed) |
+| 503 | `{"error":"server busy, retry later"}` + `Retry-After` | Eşzamanlı yüklemelerin tampon bütçesi dolu |
 
 `event_id`, yöneticinin `GET /admin/events` ve uyarılarda ilgili kararı bulmasını sağlar.
 

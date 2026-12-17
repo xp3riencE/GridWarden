@@ -83,7 +83,8 @@ sequenceDiagram
         G-->>C: 401 (veya kaba kuvvet ise 403 + IP yasağı)
     end
     G->>DB: principal yasaklı mı? kova izinli mi? kova kilitli mi?
-    G->>G: gövdeyi oku (boyut sınırı), Shannon entropisi
+    G->>G: gövdeyi oku (boyut sınırı, ortak tampon bütçesi, süre sınırı), Shannon entropisi
+    G->>DB: yeniden kontrol: yasak / anahtar iptali / kova kilidi (gövde beklenirken değişmiş olabilir)
     G->>D: evaluate(AccessEvent)
     D-->>G: Detection(risk, verdict, reasons)
     G->>DB: record_event
@@ -93,6 +94,7 @@ sequenceDiagram
         G-->>C: 403 request blocked by security policy
     else ALLOW / ALERT
         G->>G: AES-256-GCM zarf şifreleme (aad = bucket/key)
+        G->>DB: son yeniden kontrol (yasak / iptal / kilit)
         G->>S: put_object(ciphertext, metadata)
         G-->>C: 201 {"bucket","key","size"}
     end
@@ -127,8 +129,14 @@ offset  boyut  alan
 ```
 
 Başlığın tamamı ve çağıranın verdiği `aad` doğrulanır. Ağ geçidi `aad = "<bucket>/<key>"` kullanır;
-böylece bir blob başka bir nesnenin yerine taşınamaz veya takas edilemez. Ayrıca düz metnin SHA-256 özeti
-meta veride saklanır ve okumada sabit zamanlı karşılaştırılır. Ana anahtar `JYM_MASTER_KEY` ile verilir
+böylece bir blob başka bir nesnenin yerine taşınamaz veya takas edilemez. Düz metnin bütünlüğünü GCM etiketi
+doğrular; düz metnin anahtarsız bir özeti **saklanmaz** (eski sürümlerin yazdığı `jym-content-sha256`
+meta verisi okumada yok sayılır ve nesne yeniden yazılınca kaybolur): depolamayı okuyabilen biri böyle bir
+özetle düşük entropili içerik tahminlerini (maaş, evet/hayır) ana anahtar olmadan doğrulayabilir ve aynı
+içerikli nesneleri eşleyebilirdi. Boyutlar doğrulanmış zarf uzunluğundan türetilir
+(`düz metin = len(blob) − 94`), doğrulanmamış meta veriden değil. AAD sürüm taşımadığından depolamaya yazabilen
+biri aynı nesnenin eski bir blobunu geri yükleyebilir; bu tespit edilmez (bkz. DETECTION.md, Sınırlamalar).
+Ana anahtar `JYM_MASTER_KEY` ile verilir
 veya ilk açılışta `<data_dir>/master.key` (mod 0600) olarak üretilir.
 
 ## Kalıcılık ve durum

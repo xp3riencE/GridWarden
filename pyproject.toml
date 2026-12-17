@@ -9,7 +9,8 @@ description = "AI-powered protection layer for cloud object storage: detects and
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-authors = [{ name = "JyuneslyMer contributors" }]
+authors = [{ name = "xp3riencE" }]
+maintainers = [{ name = "xp3riencE" }]
 keywords = ["security", "cloud", "anomaly-detection", "machine-learning", "s3", "dlp", "ransomware"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -27,6 +28,13 @@ dependencies = [
     "cryptography>=42",
     "httpx>=0.27",
 ]
+
+[project.urls]
+Homepage = "https://github.com/xp3riencE/JyuneslyMer"
+Source = "https://github.com/xp3riencE/JyuneslyMer"
+Issues = "https://github.com/xp3riencE/JyuneslyMer/issues"
+Changelog = "https://github.com/xp3riencE/JyuneslyMer/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/xp3riencE/JyuneslyMer/tree/main/docs"
 
 [project.optional-dependencies]
 s3 = ["boto3>=1.34"]
