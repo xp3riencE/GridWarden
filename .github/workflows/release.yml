@@ -109,18 +109,28 @@ jobs:
             echo "docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/jyuneslymer:${version}"
             echo '```'
           } >> notes.md
-      - name: Create release
+      - name: Create release (or attach files to one made in the GitHub UI)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          prerelease=""
-          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$TAG" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "JyuneslyMer $TAG" \
-            --notes-file notes.md \
-            --verify-tag $prerelease
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # The release was published from the web UI (which also created the tag):
+            # attach the built files, and fill in the notes if they were left empty.
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            body="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+            if [ -z "$body" ]; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            fi
+          else
+            prerelease=""
+            case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "JyuneslyMer $TAG" \
+              --notes-file notes.md \
+              --verify-tag $prerelease
+          fi
 
   docker:
     name: Docker image (GHCR)
