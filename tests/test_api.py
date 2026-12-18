@@ -15,13 +15,13 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     from fastapi.testclient import TestClient
 
-from jyuneslymer.api import create_app
-from jyuneslymer.api.gateway import META_PLAINTEXT_SIZE
-from jyuneslymer.api.security import API_CSP, DASHBOARD_CSP
-from jyuneslymer.api.services import Services
-from jyuneslymer.config import Settings
-from jyuneslymer.crypto import shannon_entropy
-from jyuneslymer.detection import train_models
+from gridwarden.api import create_app
+from gridwarden.api.gateway import META_PLAINTEXT_SIZE
+from gridwarden.api.security import API_CSP, DASHBOARD_CSP
+from gridwarden.api.services import Services
+from gridwarden.config import Settings
+from gridwarden.crypto import shannon_entropy
+from gridwarden.detection import train_models
 
 ADMIN_TOKEN = "test-admin-token-0123456789"
 ADMIN = {"X-Admin-Token": ADMIN_TOKEN}
@@ -210,7 +210,7 @@ def test_authentication_failures_return_401_and_are_recorded(client: TestClient)
         {},
         {"X-API-Key": "garbage"},
         {"Authorization": "Basic Zm9vOmJhcg=="},
-        {"Authorization": f"Bearer jym_{key_id}_{'A' * 43}"},  # right id, wrong secret
+        {"Authorization": f"Bearer gw_{key_id}_{'A' * 43}"},  # right id, wrong secret
     ]
     for i, extra in enumerate(cases):
         # Different source IPs so the failures do not add up to brute force.
@@ -336,7 +336,7 @@ def test_brute_force_gets_blocked_and_banned(client: TestClient) -> None:
     attacker = "203.0.113.66"
     statuses = []
     for i in range(40):
-        guess = f"jym_{i:012x}_{'B' * 43}" if i % 2 else f"not-a-key-{i}"
+        guess = f"gw_{i:012x}_{'B' * 43}" if i % 2 else f"not-a-key-{i}"
         resp = client.get("/v1/buckets/finance/objects", headers=hdr(guess, attacker, "RU"))
         statuses.append(resp.status_code)
         if resp.status_code == 403:
@@ -464,7 +464,7 @@ def test_admin_api_flows(client: TestClient) -> None:
     )
     assert resp.status_code == 201
     created = resp.json()
-    assert created["api_key"].startswith(f"jym_{created['key_id']}_")
+    assert created["api_key"].startswith(f"gw_{created['key_id']}_")
     assert created["allowed_buckets"] == ["finance"]
     assert client.post("/admin/keys", json={"name": ""}, headers=ADMIN).status_code == 422
     assert (
@@ -589,7 +589,7 @@ def test_unknown_route_and_method(client: TestClient) -> None:
 def test_master_key_file_and_db_permissions(client: TestClient) -> None:
     data_dir = services(client).settings.data_dir
     assert (data_dir / "master.key").stat().st_mode & 0o777 == 0o600
-    assert (data_dir / "jyuneslymer.db").stat().st_mode & 0o077 == 0
+    assert (data_dir / "gridwarden.db").stat().st_mode & 0o077 == 0
 
 
 def test_objects_survive_restart(tmp_path: Path) -> None:
@@ -650,7 +650,7 @@ def test_background_training_on_startup(
     # trains in the background. Training is stubbed (copies pre-trained models) for speed.
     import threading
 
-    from jyuneslymer.detection import training
+    from gridwarden.detection import training
 
     release = threading.Event()
 
@@ -675,7 +675,7 @@ def test_background_training_on_startup(
 # ------------------------------------------------------------------------------ live demo
 def test_live_demo_against_in_process_gateway(client: TestClient) -> None:
     """The simulator's live demo, driven over the HTTP contract (rules-only mode)."""
-    from jyuneslymer.simulator import run_live_demo
+    from gridwarden.simulator import run_live_demo
 
     report = run_live_demo(
         "http://testserver",

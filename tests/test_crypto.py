@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from jyuneslymer.crypto import (
+from gridwarden.crypto import (
     HEADER_LEN,
     MAGIC,
     DecryptionError,

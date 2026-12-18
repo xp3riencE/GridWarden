@@ -26,6 +26,7 @@ Every method here is synchronous and runs in the threadpool.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from starlette.datastructures import Headers
@@ -57,24 +58,46 @@ from .services import Services
 
 __all__ = [
     "META_CONTENT_SHA256",
+    "META_FORMAT",
     "META_PLAINTEXT_SIZE",
     "AuthContext",
     "Gateway",
     "object_aad",
+    "stored_metadata",
 ]
 
 logger = logging.getLogger(__name__)
 
 ANONYMOUS = "anonymous"
-META_PLAINTEXT_SIZE = "jym-plaintext-size"
-# No longer written: an unkeyed hash of the plaintext in clear-text metadata lets anyone
-# who can read the storage confirm guesses about the content (and see which objects are
-# equal). AES-GCM with the path-bound AAD already authenticates the plaintext. Kept as a
-# name so older objects' metadata can be recognised; it is ignored on read.
-META_CONTENT_SHA256 = "jym-content-sha256"
-META_FORMAT = "jym-format"
+META_PLAINTEXT_SIZE = "gw-plaintext-size"
+META_FORMAT = "gw-format"
 FORMAT_VERSION = "envelope-v1"
+# Names written by v0.1.0 (when the project was named JyuneslyMer). Objects carrying them
+# stay fully usable: see stored_metadata(), which maps them onto the current names.
+LEGACY_META_PLAINTEXT_SIZE = "jym-plaintext-size"
+LEGACY_META_FORMAT = "jym-format"
+_LEGACY_META_NAMES = {
+    LEGACY_META_PLAINTEXT_SIZE: META_PLAINTEXT_SIZE,
+    LEGACY_META_FORMAT: META_FORMAT,
+}
+# Legacy name only, never written: an unkeyed hash of the plaintext in clear-text metadata
+# lets anyone who can read the storage confirm guesses about the content (and see which
+# objects are equal). AES-GCM with the path-bound AAD already authenticates the plaintext.
+# Kept so pre-0.1.0 objects' metadata can be recognised; it is ignored on read.
+META_CONTENT_SHA256 = "jym-content-sha256"
 MAX_PREFIX_LEN = 1024
+
+
+def stored_metadata(metadata: Mapping[str, str]) -> dict[str, str]:
+    """Object metadata with the v0.1.0 names (``jym-*``) mapped onto the current ones.
+
+    Current (``gw-*``) entries win when both are present; unrelated entries are kept.
+    """
+    result = {k: v for k, v in metadata.items() if k not in _LEGACY_META_NAMES}
+    for legacy, current in _LEGACY_META_NAMES.items():
+        if legacy in metadata and current not in result:
+            result[current] = metadata[legacy]
+    return result
 
 
 def object_aad(bucket: str, key: str) -> bytes:
@@ -132,7 +155,7 @@ def _plaintext_size(info: ObjectInfo) -> int:
     ``plaintext = len(blob) - MIN_BLOB_LEN``. This is authenticated by construction (a blob
     of another length fails decryption), works for S3 listings (``ListObjectsV2`` returns
     no user metadata) and cannot be skewed by editing the unauthenticated
-    ``jym-plaintext-size`` metadata at the storage layer. Blobs shorter than the envelope
+    ``gw-plaintext-size`` metadata at the storage layer. Blobs shorter than the envelope
     overhead were not written by the gateway and are reported with their raw size.
     """
     if info.size >= MIN_BLOB_LEN:
@@ -409,6 +432,12 @@ class Gateway:
             blob, info = self.s.storage.get_object(ctx.bucket, ctx.object_key)
         except StorageError as exc:
             raise self._storage_error(exc) from None
+        stored_format = stored_metadata(info.metadata).get(META_FORMAT)
+        if stored_format is not None and stored_format != FORMAT_VERSION:
+            logger.warning(
+                "%s/%s has unknown format %r; trying %s",
+                ctx.bucket, ctx.object_key, stored_format, FORMAT_VERSION,
+            )
         try:
             plaintext = self.s.cipher.decrypt(blob, aad=object_aad(ctx.bucket, ctx.object_key))
         except DecryptionError:

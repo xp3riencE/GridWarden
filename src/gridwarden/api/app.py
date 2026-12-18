@@ -1,6 +1,6 @@
-"""FastAPI application factory for the JyuneslyMer security gateway.
+"""FastAPI application factory for the GridWarden security gateway.
 
-Run with ``uvicorn jyuneslymer.api.app:create_app --factory`` (or ``jyuneslymer serve``).
+Run with ``uvicorn gridwarden.api.app:create_app --factory`` (or ``gridwarden serve``).
 """
 
 from __future__ import annotations
@@ -42,9 +42,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await run_in_threadpool(services.start_model_bootstrap)
         app.state.services = services
         if settings.admin_token is None:
-            logger.warning("JYM_ADMIN_TOKEN is not set: the admin API and dashboard are disabled")
+            logger.warning("GW_ADMIN_TOKEN is not set: the admin API and dashboard are disabled")
         logger.info(
-            "JyuneslyMer gateway ready (storage=%s, models_ready=%s, trust_proxy_headers=%s)",
+            "GridWarden gateway ready (storage=%s, models_ready=%s, trust_proxy_headers=%s)",
             services.storage.name,
             services.engine.models_ready,
             settings.trust_proxy_headers,
@@ -56,7 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await run_in_threadpool(services.close)
 
     app = FastAPI(
-        title="JyuneslyMer security gateway",
+        title="GridWarden security gateway",
         version=__version__,
         description="AI-powered protection layer for cloud object storage.",
         lifespan=lifespan,
@@ -100,7 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def __getattr__(name: str) -> Any:
-    """Lazily create a module-level ``app`` (``uvicorn jyuneslymer.api.app:app``)."""
+    """Lazily create a module-level ``app`` (``uvicorn gridwarden.api.app:app``)."""
     if name == "app":
         instance = create_app()
         globals()["app"] = instance

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from jyuneslymer.storage.base import (
+from gridwarden.storage.base import (
     BucketNotFound,
     InvalidName,
     ObjectInfo,
@@ -18,11 +18,11 @@ from jyuneslymer.storage.base import (
     validate_bucket,
     validate_key,
 )
-from jyuneslymer.storage.local import LocalStorage
-from jyuneslymer.storage.s3 import S3Storage
+from gridwarden.storage.local import LocalStorage
+from gridwarden.storage.s3 import S3Storage
 
 if TYPE_CHECKING:  # pragma: no cover
-    from jyuneslymer.config import Settings
+    from gridwarden.config import Settings
 
 __all__ = [
     "BucketNotFound",

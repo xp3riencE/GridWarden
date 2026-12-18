@@ -7,7 +7,7 @@ from collections import Counter
 
 import pytest
 
-from jyuneslymer.detection.rules import (
+from gridwarden.detection.rules import (
     DERIVED_NAMES,
     SEVERITY_RANK,
     RuleEngine,
@@ -15,9 +15,9 @@ from jyuneslymer.detection.rules import (
     derive_matrix,
     window_counts,
 )
-from jyuneslymer.features import FEATURE_NAMES, FeatureExtractor, to_vector
-from jyuneslymer.models import AccessEvent, Action, AttackType, Severity
-from jyuneslymer.simulator.traffic import simulate_normal
+from gridwarden.features import FEATURE_NAMES, FeatureExtractor, to_vector
+from gridwarden.models import AccessEvent, Action, AttackType, Severity
+from gridwarden.simulator.traffic import simulate_normal
 
 ENGINE = RuleEngine()
 

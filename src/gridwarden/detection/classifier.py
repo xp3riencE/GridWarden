@@ -1,7 +1,7 @@
 """Supervised attack classifier.
 
 A :class:`~sklearn.ensemble.HistGradientBoostingClassifier` trained on labelled
-(simulated) traffic predicts which :class:`~jyuneslymer.models.AttackType` an event
+(simulated) traffic predicts which :class:`~gridwarden.models.AttackType` an event
 belongs to. Gradient-boosted trees handle the mix of counts, ratios and binary flags
 without scaling and capture interactions such as "new country *and* off hours *and*
 reads", which single rules cannot express without exploding in number.

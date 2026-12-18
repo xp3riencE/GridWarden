@@ -8,8 +8,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from jyuneslymer.config import Settings
-from jyuneslymer.models import (
+from gridwarden.config import Settings
+from gridwarden.models import (
     AccessEvent,
     Action,
     Alert,
@@ -20,9 +20,9 @@ from jyuneslymer.models import (
     Severity,
     Verdict,
 )
-from jyuneslymer.persistence import Database
-from jyuneslymer.response import NullNotifier, Responder, WebhookNotifier
-from jyuneslymer.response.responder import is_local_address
+from gridwarden.persistence import Database
+from gridwarden.response import NullNotifier, Responder, WebhookNotifier
+from gridwarden.response.responder import is_local_address
 
 T0 = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 PUBLIC_IP = "198.51.100.23"

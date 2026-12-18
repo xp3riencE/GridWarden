@@ -8,10 +8,10 @@ import joblib
 import numpy as np
 import pytest
 
-from jyuneslymer.detection.classifier import AttackClassifier
-from jyuneslymer.features import FEATURE_INDEX, FEATURE_NAMES, build_matrix
-from jyuneslymer.models import AttackType
-from jyuneslymer.simulator import generate_dataset
+from gridwarden.detection.classifier import AttackClassifier
+from gridwarden.features import FEATURE_INDEX, FEATURE_NAMES, build_matrix
+from gridwarden.models import AttackType
+from gridwarden.simulator import generate_dataset
 
 
 @pytest.fixture(scope="module")

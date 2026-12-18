@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from jyuneslymer.features import (
+from gridwarden.features import (
     FEATURE_NAMES,
     MAX_LOCATIONS_PER_PRINCIPAL,
     TRUST_MIN_SECONDS,
     FeatureExtractor,
     to_vector,
 )
-from jyuneslymer.models import AccessEvent, Action
+from gridwarden.models import AccessEvent, Action
 
 T0 = datetime(2025, 3, 4, 9, 0, tzinfo=UTC)
 VICTIM = "0123456789ab"

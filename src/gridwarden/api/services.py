@@ -19,7 +19,7 @@ from ..config import Settings
 from ..crypto import EnvelopeCipher, decode_master_key, load_or_create_master_key
 from ..detection import DetectionEngine
 from ..models import utcnow
-from ..persistence import Database
+from ..persistence import Database, migrate_legacy_database
 from ..response import Responder
 from ..storage import StorageBackend, create_storage
 from .ratelimit import FailureLimiter
@@ -115,7 +115,7 @@ class Services:
             "no usable detection models: training in the background (rules-only "
             "protection is active meanwhile)"
         )
-        thread = threading.Thread(target=self._bootstrap, name="jym-model-bootstrap", daemon=True)
+        thread = threading.Thread(target=self._bootstrap, name="gw-model-bootstrap", daemon=True)
         self._training_thread = thread
         thread.start()
 
@@ -152,6 +152,7 @@ def build_services(settings: Settings) -> Services:
     _ensure_data_dir(data_dir)
     cipher = EnvelopeCipher(resolve_master_key(settings))
     storage = create_storage(settings)
+    migrate_legacy_database(settings.legacy_database_path, settings.database_path)
     db = Database(settings.database_path)
     try:
         engine = DetectionEngine(settings)

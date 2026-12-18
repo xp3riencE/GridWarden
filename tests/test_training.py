@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from jyuneslymer.config import Settings
-from jyuneslymer.detection import train_models
-from jyuneslymer.detection.engine import MANIFEST_FILE, DetectionEngine, load_bundle
-from jyuneslymer.detection.training import _eval_seeds, _training_seeds, generate_sessions
-from jyuneslymer.features import FEATURE_VERSION
-from jyuneslymer.models import AttackType
-from jyuneslymer.simulator import generate_dataset
+from gridwarden.config import Settings
+from gridwarden.detection import train_models
+from gridwarden.detection.engine import MANIFEST_FILE, DetectionEngine, load_bundle
+from gridwarden.detection.training import _eval_seeds, _training_seeds, generate_sessions
+from gridwarden.features import FEATURE_VERSION
+from gridwarden.models import AttackType
+from gridwarden.simulator import generate_dataset
 
 
 @pytest.fixture(scope="module")

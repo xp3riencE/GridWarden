@@ -1,7 +1,7 @@
-"""Command line interface: ``jyuneslymer <command>`` (or ``python -m jyuneslymer``).
+"""Command line interface: ``gridwarden <command>`` (or ``python -m gridwarden``).
 
 Commands: ``serve``, ``train``, ``evaluate``, ``keygen``, ``create-key``, ``simulate``,
-``demo``. Run ``jyuneslymer <command> --help`` for the options of each.
+``demo``. Run ``gridwarden <command> --help`` for the options of each.
 """
 
 from __future__ import annotations
@@ -107,20 +107,20 @@ def cmd_serve(args: argparse.Namespace) -> int:
             _err(f"error: cannot prepare the admin token: {exc}")
             return 2
         # The app factory reads its settings from the environment of this process.
-        os.environ["JYM_ADMIN_TOKEN"] = token
+        os.environ["GW_ADMIN_TOKEN"] = token
         verb = "generated a new" if created else "using the"
         _out(
-            f"JYM_ADMIN_TOKEN is not set: {verb} admin token stored in {token_path} "
+            f"GW_ADMIN_TOKEN is not set: {verb} admin token stored in {token_path} "
             f"(mode 0600). Read it with: cat {token_path}"
         )
-    _out(f"JyuneslyMer gateway on http://{host}:{port}  (dashboard: /, health: /healthz)")
+    _out(f"GridWarden gateway on http://{host}:{port}  (dashboard: /, health: /healthz)")
     uvicorn.run(
-        "jyuneslymer.api.app:create_app",
+        "gridwarden.api.app:create_app",
         factory=True,
         host=host,
         port=port,
         log_level=normalize_log_level(settings.log_level, warn=False).lower(),
-        proxy_headers=False,  # client IP handling is governed by JYM_TRUST_PROXY_HEADERS
+        proxy_headers=False,  # client IP handling is governed by GW_TRUST_PROXY_HEADERS
         server_header=False,
     )
     return 0
@@ -216,7 +216,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     try:
         report = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        _err(f"error: no report at {path}; run `jyuneslymer train` first")
+        _err(f"error: no report at {path}; run `gridwarden train` first")
         return 1
     except (OSError, ValueError) as exc:
         _err(f"error: cannot read {path}: {exc}")
@@ -236,10 +236,11 @@ def cmd_keygen(_: argparse.Namespace) -> int:
 
 
 def cmd_create_key(args: argparse.Namespace) -> int:
-    from .persistence import Database
+    from .persistence import Database, migrate_legacy_database
 
     settings = Settings()
     Path(settings.data_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
+    migrate_legacy_database(settings.legacy_database_path, settings.database_path)
     with Database(settings.database_path) as db:
         try:
             record, plaintext = db.create_api_key(args.name, args.bucket or None)
@@ -282,7 +283,7 @@ def _demo_token(args: argparse.Namespace) -> str | None:
         except OSError as exc:
             _err(f"error: cannot read {args.admin_token_file}: {exc}")
             return None
-    return os.environ.get("JYM_ADMIN_TOKEN") or None
+    return os.environ.get("GW_ADMIN_TOKEN") or None
 
 
 def _print_demo(report: dict[str, Any]) -> None:
@@ -344,7 +345,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     if not token:
         _err(
             "error: an admin token is required (--admin-token, --admin-token-file or "
-            "JYM_ADMIN_TOKEN)"
+            "GW_ADMIN_TOKEN)"
         )
         return 2
     try:
@@ -402,9 +403,9 @@ def _port(value: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="jyuneslymer",
-        description="JyuneslyMer: AI-powered protection layer for cloud object storage. "
-        "Configuration comes from JYM_* environment variables.",
+        prog="gridwarden",
+        description="GridWarden: AI-powered protection layer for cloud object storage. "
+        "Configuration comes from GW_* environment variables.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -412,8 +413,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.required = True
 
     p = sub.add_parser("serve", help="run the security gateway (uvicorn)")
-    p.add_argument("--host", help="bind address (default: JYM_HOST)")
-    p.add_argument("--port", type=_port, help="port (default: JYM_PORT)")
+    p.add_argument("--host", help="bind address (default: GW_HOST)")
+    p.add_argument("--port", type=_port, help="port (default: GW_PORT)")
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("train", help="train the detection models on simulated traffic")
@@ -452,7 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--admin-token",
         help="admin token (prefer --admin-token-file or the "
-        "JYM_ADMIN_TOKEN environment variable: arguments are visible in ps)",
+        "GW_ADMIN_TOKEN environment variable: arguments are visible in ps)",
     )
     p.add_argument("--admin-token-file", help="file containing the admin token")
     p.add_argument(
@@ -476,7 +477,7 @@ _LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
 
 
 def normalize_log_level(value: str | None, default: str = "INFO", *, warn: bool = True) -> str:
-    """A ``JYM_LOG_LEVEL`` value as a level name both logging and uvicorn accept."""
+    """A ``GW_LOG_LEVEL`` value as a level name both logging and uvicorn accept."""
     name = (value or "").strip().upper()
     name = _LOG_LEVEL_ALIASES.get(name, name)
     if name not in _LOG_LEVELS:
@@ -498,7 +499,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     level = logging.DEBUG if args.verbose else logging.WARNING
     if args.command in ("serve", "train"):
-        # JYM_LOG_LEVEL governs the gateway's own loggers too (not only uvicorn's).
+        # GW_LOG_LEVEL governs the gateway's own loggers too (not only uvicorn's).
         level = logging.DEBUG if args.verbose else getattr(logging, _configured_log_level())
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:

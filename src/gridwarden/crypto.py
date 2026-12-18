@@ -9,7 +9,7 @@ re-wrapping DEKs.
 Blob format (version 1), all integers big-endian::
 
     offset  size  field
-    0       4     magic            b"JYM\\x00"
+    0       4     magic            b"GWD\\x00"  (blobs written by v0.1.0: b"JYM\\x00")
     4       1     version          0x01
     5       1     algorithm        0x01 = AES-256-GCM DEK wrapped with AES-256-GCM
     6       12    wrap_nonce       random 96-bit nonce used to wrap the DEK
@@ -27,6 +27,10 @@ authenticated, and so is the caller-supplied ``aad``. The gateway passes
 ``f"{bucket}/{key}".encode()`` as ``aad``, which means a blob cannot be moved or
 swapped between objects without failing authentication. Because the header has a
 fixed length, appending the variable-length ``aad`` after it is unambiguous.
+
+Decryption accepts both magics (:data:`ACCEPTED_MAGICS`); only :data:`MAGIC` is ever
+written. The magic is part of the authenticated header, so it cannot be swapped on an
+existing blob.
 """
 
 from __future__ import annotations
@@ -48,7 +52,10 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 logger = logging.getLogger(__name__)
 
-MAGIC = b"JYM\x00"
+MAGIC = b"GWD\x00"
+# Magic of blobs written by v0.1.0 (when the project was named JyuneslyMer); still decrypted.
+LEGACY_MAGIC = b"JYM\x00"
+ACCEPTED_MAGICS = frozenset({MAGIC, LEGACY_MAGIC})
 VERSION = 1
 ALG_AES256GCM_ENVELOPE = 1
 
@@ -119,7 +126,7 @@ class EnvelopeCipher:
             aad = bytes(aad)
         except TypeError as exc:
             raise DecryptionError("invalid ciphertext") from exc
-        if len(blob) < MIN_BLOB_LEN or blob[: len(MAGIC)] != MAGIC:
+        if len(blob) < MIN_BLOB_LEN or blob[: len(MAGIC)] not in ACCEPTED_MAGICS:
             raise DecryptionError("invalid ciphertext")
         version, alg = blob[len(MAGIC)], blob[len(MAGIC) + 1]
         if version != VERSION or alg != ALG_AES256GCM_ENVELOPE:

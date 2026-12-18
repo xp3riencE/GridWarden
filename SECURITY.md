@@ -1,6 +1,6 @@
 # Güvenlik Politikası / Security Policy
 
-JyuneslyMer bir güvenlik ürünüdür; içindeki bir açık, koruduğu verileri tehlikeye atabilir.
+GridWarden bir güvenlik ürünüdür; içindeki bir açık, koruduğu verileri tehlikeye atabilir.
 Güvenlik bildirimlerini ciddiye alıyor ve öncelikli olarak ele alıyoruz.
 
 ## Desteklenen sürümler
@@ -45,7 +45,7 @@ Kapsam içi örnekler:
 
 Kapsam dışı: yalnızca simüle edilmiş eğitim verisine özgü düşük doğruluk (bunlar normal issue
 olarak açılabilir), sosyal mühendislik, fiziksel saldırılar, bilerek güvensiz yapılandırılmış
-kurulumlar (ör. `JYM_TRUST_PROXY_HEADERS=true` ile doğrudan internete açılmış ağ geçidi).
+kurulumlar (ör. `GW_TRUST_PROXY_HEADERS=true` ile doğrudan internete açılmış ağ geçidi).
 
 > **Tespit atlatma (evasion):** Yapay zekâ modellerini atlatan yeni saldırı desenleri de değerlidir.
 > Gerçek bir kurulumu etkiliyorsa gizli bildirin; yalnızca simülatörü ilgilendiriyorsa normal issue açabilirsiniz.
@@ -55,13 +55,13 @@ kurulumlar (ör. `JYM_TRUST_PROXY_HEADERS=true` ile doğrudan internete açılm�
 Ayrıntılar için [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) dosyasına bakın. Özetle:
 
 - Ağ geçidini her zaman **TLS sonlandıran bir ters vekil sunucunun** (reverse proxy) arkasında çalıştırın.
-- `JYM_ADMIN_TOKEN` için uzun, rastgele bir değer kullanın (ör. `openssl rand -base64 32`) ve gizli
+- `GW_ADMIN_TOKEN` için uzun, rastgele bir değer kullanın (ör. `openssl rand -base64 32`) ve gizli
   yönetim sisteminde saklayın.
-- `JYM_MASTER_KEY` değerini (veya `<data_dir>/master.key` dosyasını) **yedekleyin**: kaybedilirse
+- `GW_MASTER_KEY` değerini (veya `<data_dir>/master.key` dosyasını) **yedekleyin**: kaybedilirse
   şifreli nesneler kurtarılamaz. Anahtarı nesnelerle aynı yerde saklamayın.
-- `JYM_TRUST_PROXY_HEADERS=true` yalnızca `X-Forwarded-For` başlığını üzerine yazan güvenilir bir
+- `GW_TRUST_PROXY_HEADERS=true` yalnızca `X-Forwarded-For` başlığını üzerine yazan güvenilir bir
   vekil arkasında kullanılmalıdır; aksi hâlde istemciler IP / ülke bilgisini sahteleyebilir.
-- Model dizini (`JYM_MODEL_DIR`) yalnızca servis hesabı tarafından yazılabilir olmalıdır. Modeller
+- Model dizini (`GW_MODEL_DIR`) yalnızca servis hesabı tarafından yazılabilir olmalıdır. Modeller
   joblib (pickle) ile saklanır; manifest SHA-256 doğrulaması bozulmaya karşı korur, ancak hem
   modelleri hem manifesti yeniden yazabilen bir saldırgana karşı korumaz.
 - MinIO / S3 kimlik bilgilerini yalnızca ilgili kovalara erişebilen ayrı bir hesapla sınırlayın;

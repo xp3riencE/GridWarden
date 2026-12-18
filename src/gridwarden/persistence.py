@@ -10,7 +10,8 @@ Design notes
 * Every query is parameterised; no user input is ever formatted into SQL.
 * Datetimes are stored as ISO-8601 UTC strings with a fixed layout
   (``YYYY-MM-DDTHH:MM:SS.ffffff+00:00``) so lexical order equals time order.
-* API keys look like ``jym_<key_id>_<secret>``. Only ``sha256(secret)`` is
+* API keys look like ``gw_<key_id>_<secret>`` (keys issued by v0.1.0 start with the
+  legacy ``jym_`` prefix and still verify). Only ``sha256(secret)`` is
   stored and the comparison is constant time. The plaintext key is returned
   exactly once by :meth:`Database.create_api_key` and never stored or logged.
 * The events table is an audit trail of every request, so it grows quickly:
@@ -34,7 +35,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from jyuneslymer.models import (
+from gridwarden.models import (
     AccessEvent,
     Alert,
     ApiKey,
@@ -46,19 +47,23 @@ from jyuneslymer.models import (
     Verdict,
     utcnow,
 )
-from jyuneslymer.storage.base import BUCKET_RE
+from gridwarden.storage.base import BUCKET_RE
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 
-KEY_PREFIX = "jym_"
+KEY_PREFIX = "gw_"
+# Prefix of API keys issued by v0.1.0 (the project was then named JyuneslyMer). Such keys
+# keep working; new keys are always issued with KEY_PREFIX.
+LEGACY_KEY_PREFIX = "jym_"
 KEY_ID_HEX_LEN = 12
 SECRET_BYTES = 32
 # secrets.token_urlsafe(32) yields 43 characters from the URL-safe base64 alphabet.
 _SECRET_LEN = 43
 _KEY_RE = re.compile(
-    rf"jym_(?P<key_id>[0-9a-f]{{{KEY_ID_HEX_LEN}}})_(?P<secret>[A-Za-z0-9_-]{{{_SECRET_LEN}}})"
+    rf"(?:{re.escape(KEY_PREFIX)}|{re.escape(LEGACY_KEY_PREFIX)})"
+    rf"(?P<key_id>[0-9a-f]{{{KEY_ID_HEX_LEN}}})_(?P<secret>[A-Za-z0-9_-]{{{_SECRET_LEN}}})"
 )
 _KEY_ID_RE = re.compile(rf"[0-9a-f]{{{KEY_ID_HEX_LEN}}}")
 _MAX_KEY_INPUT_LEN = 256
@@ -70,7 +75,7 @@ MAX_TIMELINE_BUCKETS = 24 * 31
 
 # A fixed, valid-looking hash used when the key id is unknown so verification of an unknown
 # key costs the same as verification of a known one.
-_DUMMY_HASH = hashlib.sha256(b"jyuneslymer-dummy-secret").hexdigest()
+_DUMMY_HASH = hashlib.sha256(b"gridwarden-dummy-secret").hexdigest()
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -196,6 +201,34 @@ def _truncate(text: str, limit: int) -> str:
 
 
 # --------------------------------------------------------------------------------------------
+# Legacy (v0.1.0) database file
+# --------------------------------------------------------------------------------------------
+
+# Siblings SQLite keeps next to a WAL-mode database file.
+_DB_SIDECAR_SUFFIXES = ("-wal", "-shm")
+
+
+def migrate_legacy_database(legacy_path: Path, path: Path) -> bool:
+    """Rename a database file written by v0.1.0 to its current name.
+
+    v0.1.0 stored ``<data_dir>/jyuneslymer.db``; the file is now ``gridwarden.db``. When the
+    legacy file exists and the new one does not, the legacy file and its ``-wal`` / ``-shm``
+    siblings are renamed (siblings first, so an interrupted rename never separates the
+    database from un-checkpointed WAL content). Returns ``True`` when a rename happened.
+    """
+    legacy_path, path = Path(legacy_path), Path(path)
+    if legacy_path == path or path.exists() or not legacy_path.is_file():
+        return False
+    for suffix in _DB_SIDECAR_SUFFIXES:
+        old_sidecar = legacy_path.with_name(legacy_path.name + suffix)
+        if old_sidecar.is_file():
+            os.replace(old_sidecar, path.with_name(path.name + suffix))
+    os.rename(legacy_path, path)
+    logger.info("renamed legacy database %s to %s", legacy_path, path)
+    return True
+
+
+# --------------------------------------------------------------------------------------------
 # Database
 # --------------------------------------------------------------------------------------------
 
@@ -271,7 +304,7 @@ class Database:
             elif current > SCHEMA_VERSION:
                 raise RuntimeError(
                     f"database schema version {current} is newer than supported "
-                    f"version {SCHEMA_VERSION}; upgrade JyuneslyMer"
+                    f"version {SCHEMA_VERSION}; upgrade GridWarden"
                 )
 
     @property

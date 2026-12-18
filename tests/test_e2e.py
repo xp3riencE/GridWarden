@@ -22,9 +22,9 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     from fastapi.testclient import TestClient
 
-from jyuneslymer.api import create_app
-from jyuneslymer.config import Settings
-from jyuneslymer.detection import train_models
+from gridwarden.api import create_app
+from gridwarden.config import Settings
+from gridwarden.detection import train_models
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -174,7 +174,7 @@ def _stopped(status: int) -> bool:
 def attack_brute_force(gw: Gateway, rng: random.Random) -> int:
     where = ("5.130.134.28", "RU")
     for n in range(1, BUDGET + 1):
-        guess = f"jym_{rng.getrandbits(48):012x}_{rng.randbytes(32).hex()[:43]}"
+        guess = f"gw_{rng.getrandbits(48):012x}_{rng.randbytes(32).hex()[:43]}"
         r = gw.client.get(obj("finance", "reports/doc-1.txt"), headers=hdr(guess, where))
         if r.status_code == 403:
             return n
@@ -376,8 +376,8 @@ def test_destructive_attack_from_trusted_address_is_stopped(
 
 
 def test_full_live_demo_against_hybrid_gateway(make_gateway: Callable[[int], Gateway]) -> None:
-    """The packaged live demo (``jyuneslymer demo``) over the HTTP contract, hybrid mode."""
-    from jyuneslymer.simulator import run_live_demo
+    """The packaged live demo (``gridwarden demo``) over the HTTP contract, hybrid mode."""
+    from gridwarden.simulator import run_live_demo
 
     gw = make_gateway(DAY)
     report = run_live_demo(

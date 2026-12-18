@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from jyuneslymer.models import Alert
+from gridwarden.models import Alert
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ class WebhookNotifier:
         self.sent = 0
         self.failed = 0
         self.dropped = 0
-        self._worker = threading.Thread(target=self._run, name="jym-webhook-notifier", daemon=True)
+        self._worker = threading.Thread(target=self._run, name="gw-webhook-notifier", daemon=True)
         self._worker.start()
 
     def notify(self, alert: Alert) -> None:
@@ -119,7 +119,7 @@ class WebhookNotifier:
             response = self._client.post(
                 self._url,
                 json=alert.model_dump(mode="json"),
-                headers={"User-Agent": "JyuneslyMer-Notifier/1.0"},
+                headers={"User-Agent": "GridWarden-Notifier/1.0"},
             )
         except Exception as exc:  # network errors, timeouts, ...
             self.failed += 1

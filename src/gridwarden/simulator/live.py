@@ -1,4 +1,4 @@
-"""Live attack demonstration against a *running* JyuneslyMer gateway.
+"""Live attack demonstration against a *running* GridWarden gateway.
 
 ``run_live_demo`` talks to the gateway over plain HTTP (httpx) exactly like real
 clients and attackers would:
@@ -10,7 +10,7 @@ clients and attackers would:
    records when (and whether) the gateway stopped it.
 
 Geography is simulated with ``X-Forwarded-For`` / ``X-Geo-Country``, so start the
-gateway with ``JYM_TRUST_PROXY_HEADERS=true`` for the demo. Nothing here imports
+gateway with ``GW_TRUST_PROXY_HEADERS=true`` for the demo. Nothing here imports
 the server code; the demo only depends on the public HTTP contract.
 """
 
@@ -69,7 +69,7 @@ _WORDS = (
     "approved", "pending", "review", "team", "plan", "update", "risk", "account", "service",
 )
 _HOME_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/121.0"
-_SERVICE_AGENT = "jym-ingest/1.2 python-httpx"
+_SERVICE_AGENT = "gw-ingest/1.2 python-httpx"
 
 
 @dataclass(slots=True)
@@ -163,7 +163,7 @@ def _invalid_api_key(rng: random.Random, key_id: str | None = None) -> str:
     kid = key_id or f"{rng.getrandbits(48):012x}"
     secret = "".join(rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
                      for _ in range(43))
-    return f"jym_{kid}_{secret}"
+    return f"gw_{kid}_{secret}"
 
 
 def _obj_path(bucket: str, key: str) -> str:
@@ -248,7 +248,7 @@ class _Demo:
         return actor
 
     def create_bucket(self, owner: _Actor, suffix: str, n_objects: int) -> str:
-        bucket = f"jym-demo-{self.tag}-{suffix}"
+        bucket = f"gw-demo-{self.tag}-{suffix}"
         res = self.legit_send(_Req("PUT", f"/v1/buckets/{bucket}", owner))
         if res.status not in (200, 201, 204):
             raise _DemoAborted(f"could not create bucket {bucket} (status {_status_name(res)})")

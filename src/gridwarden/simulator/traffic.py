@@ -49,6 +49,10 @@ __all__ = ["DEFAULT_START", "default_attacks_per_type", "generate_dataset", "sim
 logger = logging.getLogger(__name__)
 
 DEFAULT_START = datetime(2025, 3, 3, tzinfo=UTC)  # a Monday, 00:00 UTC
+# Namespace of every per-stream random seed. Deliberately frozen at its v0.1.0 value
+# (from the project's former name, JyuneslyMer): changing it would change every generated
+# dataset, and with it the trained models and the published evaluation numbers.
+RNG_NAMESPACE = "jym"
 MAX_HOURS = 24.0 * 60
 MAX_USERS = 10_000
 MAX_ATTACKS_PER_TYPE = 1_000
@@ -240,10 +244,10 @@ def _new_object(
 
 # ------------------------------------------------------------------------------ world setup
 def _build_world(seed: int, n_users: int, start: datetime, end: datetime) -> _World:
-    rng = random.Random(f"jym:{seed}:world")
+    rng = random.Random(f"{RNG_NAMESPACE}:{seed}:world")
     world = _World(start=start, end=end, year=start.year, ips=IpAllocator(), objects={},
                    live={}, personas=[])
-    kinds_rng = random.Random(f"jym:{seed}:objects")
+    kinds_rng = random.Random(f"{RNG_NAMESPACE}:{seed}:objects")
     for spec in _BUCKETS:
         names, weights = zip(*spec.kinds.items(), strict=True)
         for _ in range(kinds_rng.randint(*spec.objects)):
@@ -271,7 +275,7 @@ def _build_world(seed: int, n_users: int, start: datetime, end: datetime) -> _Wo
 
     humans: list[_Persona] = []
     for i in range(n_humans):
-        prng = random.Random(f"jym:{seed}:user:{i}")
+        prng = random.Random(f"{RNG_NAMESPACE}:{seed}:user:{i}")
         role_name = _weighted(prng, _ROLE_MIX)
         role = _ROLES[role_name]
         country = _weighted(prng, _HOME_COUNTRIES)
@@ -315,7 +319,7 @@ def _build_world(seed: int, n_users: int, start: datetime, end: datetime) -> _Wo
     services: list[_Persona] = []
     for role_name, count in counts.items():
         for j in range(count):
-            prng = random.Random(f"jym:{seed}:svc:{role_name}:{j}")
+            prng = random.Random(f"{RNG_NAMESPACE}:{seed}:svc:{role_name}:{j}")
             services.append(_make_service(world, prng, role_name, j, key_id(), offices))
 
     world.personas = humans + services
@@ -342,13 +346,13 @@ def _make_service(
     if role == "sync":
         country = "TR" if index % 2 == 0 else rng.choice(("DE", "NL", "GB"))
         ips = list(offices(country))
-        agent = "jym-sync/2.3.1 (Windows NT 10.0; Win64)"
+        agent = "gw-sync/2.3.1 (Windows NT 10.0; Win64)"
         buckets = ["finance-reports", "hr-records", "customer-data"]
     else:
         country = rng.choice(_DATACENTER_COUNTRIES)
         ips = [world.ips.allocate(rng, country) for _ in range(1 if role == "backup" else 2)]
         agent = {
-            "backup": "jym-backup-agent/1.4.2 Boto3/1.34.30 Python/3.12.1",
+            "backup": "gw-backup-agent/1.4.2 Boto3/1.34.30 Python/3.12.1",
             "etl": "spark/3.5.0 hadoop-aws/3.3.4 aws-sdk-java/1.12.367",
             "app": "app-backend/5.2.0 aws-sdk-go-v2/1.24.1",
         }[role]
@@ -766,7 +770,7 @@ def generate_dataset(
     if ctx.users:
         for attack, scenario in ATTACK_SCENARIOS.items():
             for i in range(attacks_per_type):
-                arng = random.Random(f"jym:{seed}:attack:{attack.value}:{i}")
+                arng = random.Random(f"{RNG_NAMESPACE}:{seed}:attack:{attack.value}:{i}")
                 attacks.extend(scenario(arng, _attack_start(arng, attack, ctx), ctx))
 
     events = list(heapq.merge(normal, sorted(attacks, key=_sort_key), key=_sort_key))

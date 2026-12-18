@@ -1,6 +1,6 @@
 # Davranış Kuralları / Code of Conduct
 
-JyuneslyMer topluluğu, [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/)
+GridWarden topluluğu, [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/)
 davranış kurallarını benimser. Tam metin (Türkçe dahil birçok dilde) şu adreste bulunur:
 <https://www.contributor-covenant.org/version/2/1/code_of_conduct/>.
 

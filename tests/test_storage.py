@@ -10,8 +10,8 @@ import pytest
 from botocore.response import StreamingBody
 from botocore.stub import ANY, Stubber
 
-from jyuneslymer.config import Settings
-from jyuneslymer.storage import (
+from gridwarden.config import Settings
+from gridwarden.storage import (
     BucketNotFound,
     InvalidName,
     LocalStorage,
@@ -21,7 +21,7 @@ from jyuneslymer.storage import (
     StorageError,
     create_storage,
 )
-from jyuneslymer.storage.local import META_DIR, TMP_DIR
+from gridwarden.storage.local import META_DIR, TMP_DIR
 
 # --------------------------------------------------------------------------- local
 
@@ -170,7 +170,7 @@ def test_traversal_keys_rejected(store: LocalStorage, key: str) -> None:
         store.delete_object("data", key)
 
 
-@pytest.mark.parametrize("bucket", ["..", "../x", "a/b", "UPPER", "a", "x" * 64, ".jym-meta"])
+@pytest.mark.parametrize("bucket", ["..", "../x", "a/b", "UPPER", "a", "x" * 64, ".gw-meta"])
 def test_bad_bucket_names_rejected(store: LocalStorage, bucket: str) -> None:
     with pytest.raises(InvalidName):
         store.ensure_bucket(bucket)
@@ -264,7 +264,7 @@ def s3_client():
 
 @pytest.fixture
 def s3(s3_client) -> tuple[S3Storage, Stubber]:
-    storage = S3Storage(None, "us-east-1", None, None, bucket_prefix="jym-", client=s3_client)
+    storage = S3Storage(None, "us-east-1", None, None, bucket_prefix="gw-", client=s3_client)
     stubber = Stubber(s3_client)
     stubber.activate()
     yield storage, stubber
@@ -279,7 +279,7 @@ def test_s3_put_get(s3: tuple[S3Storage, Stubber]) -> None:
     stub.add_response(
         "put_object",
         {"ETag": '"abc"'},
-        {"Bucket": "jym-data", "Key": "a/b.bin", "Body": b"cipher", "Metadata": {"ct": "x"}},
+        {"Bucket": "gw-data", "Key": "a/b.bin", "Body": b"cipher", "Metadata": {"ct": "x"}},
     )
     stub.add_response(
         "get_object",
@@ -289,7 +289,7 @@ def test_s3_put_get(s3: tuple[S3Storage, Stubber]) -> None:
             "LastModified": NOW,
             "Metadata": {"ct": "x"},
         },
-        {"Bucket": "jym-data", "Key": "a/b.bin"},
+        {"Bucket": "gw-data", "Key": "a/b.bin"},
     )
     info = storage.put_object("data", "a/b.bin", b"cipher", {"CT": "x"})
     assert info.size == 6 and info.metadata == {"ct": "x"}
@@ -318,7 +318,7 @@ def test_s3_head_distinguishes_missing_bucket(s3: tuple[S3Storage, Stubber]) -> 
     storage, stub = s3
     # object missing, bucket exists
     stub.add_client_error("head_object", "404", http_status_code=404)
-    stub.add_response("head_bucket", {}, {"Bucket": "jym-data"})
+    stub.add_response("head_bucket", {}, {"Bucket": "gw-data"})
     # bucket missing
     stub.add_client_error("head_object", "404", http_status_code=404)
     stub.add_client_error("head_bucket", "404", http_status_code=404)
@@ -332,9 +332,9 @@ def test_s3_head_distinguishes_missing_bucket(s3: tuple[S3Storage, Stubber]) -> 
 def test_s3_head_and_delete(s3: tuple[S3Storage, Stubber]) -> None:
     storage, stub = s3
     head = {"ContentLength": 10, "LastModified": NOW, "Metadata": {"a": "b"}}
-    stub.add_response("head_object", head, {"Bucket": "jym-data", "Key": "k"})
-    stub.add_response("head_object", head, {"Bucket": "jym-data", "Key": "k"})
-    stub.add_response("delete_object", {}, {"Bucket": "jym-data", "Key": "k"})
+    stub.add_response("head_object", head, {"Bucket": "gw-data", "Key": "k"})
+    stub.add_response("head_object", head, {"Bucket": "gw-data", "Key": "k"})
+    stub.add_response("delete_object", {}, {"Bucket": "gw-data", "Key": "k"})
     info = storage.head_object("data", "k")
     assert info.size == 10 and info.metadata == {"a": "b"}
     storage.delete_object("data", "k")
@@ -344,7 +344,7 @@ def test_s3_head_and_delete(s3: tuple[S3Storage, Stubber]) -> None:
 def test_s3_delete_missing(s3: tuple[S3Storage, Stubber]) -> None:
     storage, stub = s3
     stub.add_client_error("head_object", "404", http_status_code=404)
-    stub.add_response("head_bucket", {}, {"Bucket": "jym-data"})
+    stub.add_response("head_bucket", {}, {"Bucket": "gw-data"})
     with pytest.raises(ObjectNotFound):
         storage.delete_object("data", "k")
     stub.assert_no_pending_responses()  # delete_object never called
@@ -362,7 +362,7 @@ def test_s3_list_paginates_and_limits(s3: tuple[S3Storage, Stubber]) -> None:
             "IsTruncated": True,
             "NextContinuationToken": "tok",
         },
-        {"Bucket": "jym-data", "Prefix": "p/", "MaxKeys": 3},
+        {"Bucket": "gw-data", "Prefix": "p/", "MaxKeys": 3},
     )
     stub.add_response(
         "list_objects_v2",
@@ -371,7 +371,7 @@ def test_s3_list_paginates_and_limits(s3: tuple[S3Storage, Stubber]) -> None:
             "IsTruncated": True,
             "NextContinuationToken": "tok2",
         },
-        {"Bucket": "jym-data", "Prefix": "p/", "MaxKeys": 1, "ContinuationToken": "tok"},
+        {"Bucket": "gw-data", "Prefix": "p/", "MaxKeys": 1, "ContinuationToken": "tok"},
     )
     objs = storage.list_objects("data", prefix="p/", limit=3)
     assert [(o.key, o.size) for o in objs] == [("p/1", 1), ("p/2", 2), ("p/3", 3)]
@@ -389,9 +389,9 @@ def test_s3_list_missing_bucket(s3: tuple[S3Storage, Stubber]) -> None:
 
 def test_s3_ensure_bucket(s3: tuple[S3Storage, Stubber]) -> None:
     storage, stub = s3
-    stub.add_response("head_bucket", {}, {"Bucket": "jym-data"})
+    stub.add_response("head_bucket", {}, {"Bucket": "gw-data"})
     stub.add_client_error("head_bucket", "404", http_status_code=404)
-    stub.add_response("create_bucket", {}, {"Bucket": "jym-new"})
+    stub.add_response("create_bucket", {}, {"Bucket": "gw-new"})
     stub.add_client_error("head_bucket", "404", http_status_code=404)
     stub.add_client_error("create_bucket", "BucketAlreadyOwnedByYou", http_status_code=409)
     storage.ensure_bucket("data")
@@ -428,7 +428,7 @@ def test_s3_validation(s3: tuple[S3Storage, Stubber]) -> None:
     with pytest.raises(InvalidName):
         storage.put_object("data", "k", b"x", {"k": "ş"})
     with pytest.raises(InvalidName):
-        storage.ensure_bucket("x" * 60)  # too long with prefix
+        storage.ensure_bucket("x" * 61)  # too long with the "gw-" prefix
     with pytest.raises(InvalidName):
         S3Storage(None, "us-east-1", None, None, bucket_prefix="Bad_Prefix", client=object())
 
@@ -451,7 +451,7 @@ def test_s3_repr_hides_secrets() -> None:
 def test_s3_put_any_body(s3: tuple[S3Storage, Stubber]) -> None:
     storage, stub = s3
     stub.add_response(
-        "put_object", {}, {"Bucket": "jym-data", "Key": "k", "Body": ANY, "Metadata": {}}
+        "put_object", {}, {"Bucket": "gw-data", "Key": "k", "Body": ANY, "Metadata": {}}
     )
     assert storage.put_object("data", "k", bytearray(b"abc")).size == 3
 
@@ -474,14 +474,14 @@ def test_create_storage_s3(tmp_path: Path) -> None:
         s3_region="us-east-1",
         s3_access_key="minio",
         s3_secret_key="minio-secret",
-        s3_bucket_prefix="jym-",
+        s3_bucket_prefix="gw-",
     )
     backend = create_storage(settings)
     assert isinstance(backend, S3Storage)
     creds = backend._client._request_signer._credentials
     assert creds.access_key == "minio" and creds.secret_key == "minio-secret"
     assert backend._client.meta.endpoint_url == "http://localhost:9000"
-    assert backend._bucket("data") == "jym-data"
+    assert backend._bucket("data") == "gw-data"
 
 
 def test_overlong_component_on_read(store: LocalStorage) -> None:

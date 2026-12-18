@@ -3,8 +3,8 @@ name: Release
 # Pushing a version tag (for example `git tag v0.1.0 && git push origin v0.1.0`) runs the
 # tests, then publishes the same release everywhere:
 #   * GitHub Release with the wheel and source archive attached
-#   * Docker image on GitHub Container Registry (ghcr.io/<owner>/jyuneslymer)
-#   * Python package on PyPI (`pip install jyuneslymer`) via Trusted Publishing
+#   * Docker image on GitHub Container Registry (ghcr.io/<owner>/gridwarden)
+#   * Python package on PyPI (`pip install gridwarden`) via Trusted Publishing
 # Each publishing job is independent, so a missing PyPI setup does not block the others.
 on:
   push:
@@ -105,8 +105,8 @@ jobs:
             echo "### Kurulum / Install"
             echo
             echo '```bash'
-            echo "pip install jyuneslymer==${version}"
-            echo "docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/jyuneslymer:${version}"
+            echo "pip install gridwarden==${version}"
+            echo "docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gridwarden:${version}"
             echo '```'
           } >> notes.md
       - name: Create release (or attach files to one made in the GitHub UI)
@@ -127,7 +127,7 @@ jobs:
             case "$TAG" in *-*) prerelease="--prerelease" ;; esac
             gh release create "$TAG" dist/* \
               --repo "$GITHUB_REPOSITORY" \
-              --title "JyuneslyMer $TAG" \
+              --title "GridWarden $TAG" \
               --notes-file notes.md \
               --verify-tag $prerelease
           fi
@@ -154,7 +154,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/jyuneslymer
+          images: ghcr.io/${{ github.repository_owner }}/gridwarden
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -174,11 +174,11 @@ jobs:
     needs: [test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # One-time setup on pypi.org: add a "pending publisher" for project `jyuneslymer`
+    # One-time setup on pypi.org: add a "pending publisher" for project `gridwarden`
     # with this repository, workflow `release.yml` and environment `pypi`.
     environment:
       name: pypi
-      url: https://pypi.org/project/jyuneslymer/
+      url: https://pypi.org/project/gridwarden/
     permissions:
       id-token: write
     steps:

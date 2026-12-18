@@ -99,7 +99,10 @@ logger = logging.getLogger(__name__)
 ANOMALY_FILE = "anomaly.joblib"
 CLASSIFIER_FILE = "classifier.joblib"
 MANIFEST_FILE = "manifest.json"
-MANIFEST_FORMAT = "jyuneslymer-models"
+MANIFEST_FORMAT = "gridwarden-models"
+# Manifest format name written by v0.1.0 (JyuneslyMer); such model bundles still load.
+LEGACY_MANIFEST_FORMAT = "jyuneslymer-models"
+_ACCEPTED_MANIFEST_FORMATS = frozenset({MANIFEST_FORMAT, LEGACY_MANIFEST_FORMAT})
 MANIFEST_FORMAT_VERSION = 1
 MAX_MANIFEST_BYTES = 1 << 20
 MAX_MODEL_BYTES = 512 << 20
@@ -245,8 +248,11 @@ def load_bundle(model_dir: Path) -> ModelBundle:
     """
     model_dir = Path(model_dir)
     manifest = read_manifest(model_dir)
-    if manifest.get("format") != MANIFEST_FORMAT or (
-        manifest.get("format_version") != MANIFEST_FORMAT_VERSION
+    manifest_format = manifest.get("format")
+    if (
+        not isinstance(manifest_format, str)
+        or manifest_format not in _ACCEPTED_MANIFEST_FORMATS
+        or manifest.get("format_version") != MANIFEST_FORMAT_VERSION
     ):
         raise ModelLoadError("unknown manifest format")
     if manifest.get("feature_version") != FEATURE_VERSION:

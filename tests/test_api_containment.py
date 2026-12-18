@@ -17,13 +17,13 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     from fastapi.testclient import TestClient
 
-from jyuneslymer.api import create_app
-from jyuneslymer.api.gateway import META_CONTENT_SHA256
-from jyuneslymer.crypto import MIN_BLOB_LEN
-from jyuneslymer.models import Ban, BanKind
-from jyuneslymer.storage import InvalidName
-from jyuneslymer.storage.local import META_DIR
-from jyuneslymer.storage.s3 import S3Storage
+from gridwarden.api import create_app
+from gridwarden.api.gateway import META_CONTENT_SHA256
+from gridwarden.crypto import MIN_BLOB_LEN
+from gridwarden.models import Ban, BanKind
+from gridwarden.storage import InvalidName
+from gridwarden.storage.local import META_DIR
+from gridwarden.storage.s3 import S3Storage
 
 from .test_api import ADMIN, HOME_IP, _settings, hdr, new_key, obj, services, setup_bucket
 
@@ -214,7 +214,7 @@ def test_sizes_come_from_the_authenticated_envelope_not_metadata(client: TestCli
     root = svc.settings.resolved_local_storage_root
     (sidecar,) = (root / META_DIR / "finance").glob("*.json")
     doc = json.loads(sidecar.read_text())
-    doc["metadata"]["jym-plaintext-size"] = "0"  # storage-level tampering
+    doc["metadata"]["gw-plaintext-size"] = "0"  # storage-level tampering
     sidecar.write_text(json.dumps(doc))
     listing = client.get("/v1/buckets/finance/objects", headers=hdr(key)).json()["objects"]
     assert listing[0]["size"] == len(body)
@@ -302,7 +302,7 @@ class FakeS3Client:
 @pytest.fixture
 def s3_client(make_client: Callable[..., TestClient]) -> TestClient:
     c = make_client()
-    services(c).storage = S3Storage(None, "us-east-1", None, None, bucket_prefix="jym-",
+    services(c).storage = S3Storage(None, "us-east-1", None, None, bucket_prefix="gw-",
                                     client=FakeS3Client())
     return c
 
@@ -322,7 +322,7 @@ def test_s3_bucket_name_too_long_with_prefix_is_400_everywhere(
     s3_client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     key = new_key(s3_client)
-    name = "b" * 61  # valid (3-63) on its own, 65 characters with the "jym-" prefix
+    name = "b" * 61  # valid (3-63) on its own, 64 characters with the "gw-" prefix
     with caplog.at_level(logging.ERROR):
         assert s3_client.put(f"/v1/buckets/{name}", headers=hdr(key)).status_code == 400
         assert s3_client.put(obj(name, "x"), content=b"x", headers=hdr(key)).status_code == 400

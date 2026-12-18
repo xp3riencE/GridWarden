@@ -1,4 +1,4 @@
-/* JyuneslyMer security operations dashboard.
+/* GridWarden security operations dashboard.
  *
  * Plain JavaScript, no build step, no external resources (strict CSP).
  * Every value from the API is rendered with textContent / setAttribute only:
@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  var TOKEN_KEY = "jym_admin_token";
+  var TOKEN_KEY = "gw_admin_token";
   var POLL_MS = 3000;
   var SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -114,7 +114,7 @@
   function handleAuthError(err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 503 || err.status === 429)) {
       var msg = err.status === 503
-        ? "Yönetici API'si devre dışı: sunucuda JYM_ADMIN_TOKEN ayarlı değil."
+        ? "Yönetici API'si devre dışı: sunucuda GW_ADMIN_TOKEN ayarlı değil."
         : err.status === 429
           ? "Çok fazla başarısız deneme. Lütfen biraz bekleyin."
           : "Geçersiz yönetici anahtarı.";

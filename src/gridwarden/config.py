@@ -1,6 +1,6 @@
-"""Runtime configuration, loaded from environment variables prefixed with ``JYM_``.
+"""Runtime configuration, loaded from environment variables prefixed with ``GW_``.
 
-Example: ``JYM_STORAGE_BACKEND=s3 JYM_S3_ENDPOINT_URL=http://minio:9000``.
+Example: ``GW_STORAGE_BACKEND=s3 GW_S3_ENDPOINT_URL=http://minio:9000``.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="JYM_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="GW_", env_file=".env", extra="ignore")
 
     # --- general ---------------------------------------------------------------------------
     data_dir: Path = Path("data")  # SQLite database, local storage, models live here
@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     s3_bucket_prefix: str = ""  # prepended to every bucket name on the backend
 
     # --- encryption at rest ----------------------------------------------------------------
-    # Base64 url-safe encoded 32-byte key. Generate with `jyuneslymer keygen`.
+    # Base64 url-safe encoded 32-byte key. Generate with `gridwarden keygen`.
     # When unset, a key is generated on first start and stored in <data_dir>/master.key.
     master_key: SecretStr | None = None
 
@@ -75,6 +75,11 @@ class Settings(BaseSettings):
 
     @property
     def database_path(self) -> Path:
+        return self.data_dir / "gridwarden.db"
+
+    @property
+    def legacy_database_path(self) -> Path:
+        """Database file name used by v0.1.0; renamed to :attr:`database_path` on startup."""
         return self.data_dir / "jyuneslymer.db"
 
 

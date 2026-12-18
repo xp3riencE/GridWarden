@@ -1,7 +1,7 @@
 """Explainable, high-precision detection rules.
 
-Rules look at the behavioural features of one event (see :mod:`jyuneslymer.features`)
-plus the event itself and return :class:`~jyuneslymer.models.RuleHit` objects. They are
+Rules look at the behavioural features of one event (see :mod:`gridwarden.features`)
+plus the event itself and return :class:`~gridwarden.models.RuleHit` objects. They are
 the deterministic half of the hybrid engine: every hit carries a human-readable
 explanation with the observed values, so an analyst can see *why* a request was blocked.
 
@@ -191,7 +191,7 @@ class RuleEngine:
         """Return the rules that fire for ``event``, most severe first.
 
         ``context`` carries long-horizon counters from
-        :meth:`~jyuneslymer.features.FeatureExtractor.observe_with_context` (rules that
+        :meth:`~gridwarden.features.FeatureExtractor.observe_with_context` (rules that
         need them are skipped without it).
         """
         t = self.thresholds

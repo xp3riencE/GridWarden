@@ -45,7 +45,7 @@ jobs:
         run: ruff check src tests
 
       - name: Pytest with coverage
-        run: pytest --cov=jyuneslymer --cov-report=term-missing --cov-report=xml
+        run: pytest --cov=gridwarden --cov-report=term-missing --cov-report=xml
 
       - name: Upload coverage report
         if: matrix.python-version == '3.13'
@@ -69,20 +69,20 @@ jobs:
         run: docker compose config --quiet
 
       - name: Build image
-        run: docker build --pull -t jyuneslymer:ci .
+        run: docker build --pull -t gridwarden:ci .
 
       - name: Smoke test (container becomes healthy)
         run: |
-          docker run -d --name jym -p 8080:8080 \
-            -e JYM_AUTO_TRAIN=false -e JYM_ADMIN_TOKEN=ci-only-admin-token-0123456789 \
-            jyuneslymer:ci
+          docker run -d --name gridwarden -p 8080:8080 \
+            -e GW_AUTO_TRAIN=false -e GW_ADMIN_TOKEN=ci-only-admin-token-0123456789 \
+            gridwarden:ci
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/healthz; then echo; exit 0; fi
             sleep 2
           done
-          docker logs jym
+          docker logs gridwarden
           exit 1
 
       - name: Clean up
         if: always()
-        run: docker rm -f jym || true
+        run: docker rm -f gridwarden || true

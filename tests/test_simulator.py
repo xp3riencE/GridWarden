@@ -14,11 +14,11 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from jyuneslymer.models import AccessEvent, Action, AttackType
-from jyuneslymer.simulator import ATTACK_SCENARIOS, generate_dataset, run_live_demo
-from jyuneslymer.simulator.live import SCENARIO_BUDGETS
-from jyuneslymer.simulator.scenarios import ScenarioContext
-from jyuneslymer.simulator.traffic import (
+from gridwarden.models import AccessEvent, Action, AttackType
+from gridwarden.simulator import ATTACK_SCENARIOS, generate_dataset, run_live_demo
+from gridwarden.simulator.live import SCENARIO_BUDGETS
+from gridwarden.simulator.scenarios import ScenarioContext
+from gridwarden.simulator.traffic import (
     DEFAULT_START,
     default_attacks_per_type,
     simulate_normal,
@@ -361,7 +361,7 @@ class FakeGateway:
                 return httpx.Response(self.admin_status, json={"error": "admin disabled"})
             body = json.loads(request.content)
             kid = f"{len(self.keys):012x}"
-            api_key = f"jym_{kid}_{'x' * 43}"
+            api_key = f"gw_{kid}_{'x' * 43}"
             self.keys[api_key] = kid
             return httpx.Response(201, json={"key_id": kid, "api_key": api_key,
                                              "name": body["name"]})

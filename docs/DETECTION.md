@@ -1,7 +1,7 @@
 # Tespit Motoru (Detection Engine)
 
-Bu belge JyuneslyMer'in her isteği nasıl puanladığını, kod ile birebir uyumlu olarak açıklar.
-Kaynak dosyalar: `src/jyuneslymer/features.py`, `detection/rules.py`, `detection/anomaly.py`,
+Bu belge GridWarden'in her isteği nasıl puanladığını, kod ile birebir uyumlu olarak açıklar.
+Kaynak dosyalar: `src/gridwarden/features.py`, `detection/rules.py`, `detection/anomaly.py`,
 `detection/classifier.py`, `detection/engine.py`, `detection/training.py`, `response/responder.py`.
 
 Genel akış:
@@ -26,7 +26,7 @@ Motor (`DetectionEngine`) iş parçacığı güvenlidir (thread-safe) ve ağ ge�
 ## 1. Davranışsal özellikler (`FEATURE_NAMES`)
 
 Özellik çıkarıcı **durumludur** (stateful): her *principal* (API anahtarı kimliği, `key_id`) ve her
-kaynak IP için kayan bir pencere tutar (`JYM_WINDOW_SECONDS`, varsayılan 300 sn). Aynı kod hem
+kaynak IP için kayan bir pencere tutar (`GW_WINDOW_SECONDS`, varsayılan 300 sn). Aynı kod hem
 eğitimde (simüle trafik) hem canlı çıkarımda kullanılır; böylece eğitim ile servis arasında sapma
 (training/serving skew) olmaz. Vektör düzeni `FEATURE_VERSION = 2` ile sürümlenir; düzen değişirse
 eski modeller yüklenmez.
@@ -235,8 +235,8 @@ rule_risk = {CRITICAL: 95, HIGH: 82, MEDIUM: 60, LOW: 35}[en ciddi kural isabeti
 ml_risk   = 100 · (0.6 · p_attack + 0.4 · anomaly)
             + 15 · min(p_attack, anomaly)      eğer p_attack ≥ 0.5 VE anomaly ≥ 0.6  (uzlaşma bonusu)
 risk      = clip(max(rule_risk, ml_risk), 0, 100)
-verdict   = BLOCK  eğer risk ≥ JYM_BLOCK_THRESHOLD (80)
-            ALERT  eğer risk ≥ JYM_ALERT_THRESHOLD (50)
+verdict   = BLOCK  eğer risk ≥ GW_BLOCK_THRESHOLD (80)
+            ALERT  eğer risk ≥ GW_ALERT_THRESHOLD (50)
             ALLOW  aksi hâlde
 ```
 
@@ -268,20 +268,20 @@ verdict   = BLOCK  eğer risk ≥ JYM_BLOCK_THRESHOLD (80)
 
 ### Model dosyaları ve bütünlük
 
-Modeller joblib ile `JYM_MODEL_DIR` (varsayılan `<data_dir>/models`) içine, `manifest.json` ile birlikte
+Modeller joblib ile `GW_MODEL_DIR` (varsayılan `<data_dir>/models`) içine, `manifest.json` ile birlikte
 kaydedilir. Manifest; özellik sürümünü ve adlarını, scikit-learn sürümünü, eğitim zamanını, her dosyanın
 SHA-256 özetini ve benign profilini (ortalama/std) içerir. Yüklemede herhangi biri uyuşmazsa model
 "yok" sayılır; **özeti uyuşmayan dosya asla unpickle edilmez**, symlink'ler reddedilir, boyut sınırları
 uygulanır. Manifest bozulmaya, yarım yazmaya ve dosya değişimine karşı korur; hem modelleri hem manifesti
 yeniden yazabilen bir saldırgana karşı korumaz — model dizini yalnızca servis hesabı tarafından yazılabilir olmalıdır.
 
-`bootstrap()`: modelleri yükler; yoksa/uyumsuzsa ve `JYM_AUTO_TRAIN=true` ise eğitir ve kaydeder; aksi
+`bootstrap()`: modelleri yükler; yoksa/uyumsuzsa ve `GW_AUTO_TRAIN=true` ise eğitir ve kaydeder; aksi
 hâlde yalnızca kural modu. Ağ geçidi eğitimi arka planda yapar; bu sırada kurallarla koruma aktiftir.
 
 ## 6. Eğitim ve değerlendirme (`train_models`)
 
-1. **Eğitim verisi**: 3 bağımsız simüle gün (`JYM_TRAINING_SEED`, `JYM_TRAINING_HOURS`,
-   `JYM_TRAINING_USERS`), tür ve gün başına 8 etiketli saldırı oturumu.
+1. **Eğitim verisi**: 3 bağımsız simüle gün (`GW_TRAINING_SEED`, `GW_TRAINING_HOURS`,
+   `GW_TRAINING_USERS`), tür ve gün başına 8 etiketli saldırı oturumu.
 2. **Uydurma**: anomali dedektörü yalnızca benign satırlarda (en fazla 80 000), sınıflandırıcı tüm satırlarda.
 3. **Kaydetme**: modeller + manifest.
 4. **Değerlendirme**: farklı seed'lerle 4 *bağımsız* gün (farklı kullanıcılar, IP'ler, nesneler, saldırı
@@ -298,8 +298,8 @@ Hedefler (`TARGETS`): benign block oranı < %0.5, benign alert oranı < %3, beni
 anomali ≥ 0.7 oranı < %2, olay düzeyinde tespit ≥ %90 (credential misuse için ≥ %70).
 
 ```bash
-jyuneslymer train          # eğit, raporu yazdır
-jyuneslymer evaluate       # kayıtlı report.json'u yeniden yazdır
+gridwarden train           # eğit, raporu yazdır
+gridwarden evaluate        # kayıtlı report.json'u yeniden yazdır
 ```
 
 ## 7. Yanıt politikası (`Responder`)
@@ -312,15 +312,15 @@ jyuneslymer evaluate       # kayıtlı report.json'u yeniden yazdır
 
 BLOCK sınırlandırma adımları (her biri bağımsız; biri başarısız olursa diğerleri yine denenir):
 
-1. Kaynak IP `JYM_BAN_TTL_SECONDS` süreyle (0 = kaldırılana kadar kalıcı) yasaklanır. Loopback ve
+1. Kaynak IP `GW_BAN_TTL_SECONDS` süreyle (0 = kaldırılana kadar kalıcı) yasaklanır. Loopback ve
    belirtilmemiş adresler asla yasaklanmaz (operatörü veya aynı makinedeki ters vekili kilitlememek için).
 2. Principal (API anahtarı kimliği) aynı süreyle yasaklanır; `anonymous` ve **doğrulanmamış**
    principal'lar hariç. Başarısız bir `AUTH` olayı istemcinin *iddia ettiği* anahtar kimliğini taşır;
    `key_id` gizli olmadığından, bunu yasaklamak herkesin birkaç hatalı istekle meşru sahibi kilitlemesine
    izin verirdi. Bu durumda saldırgan IP yasağıyla durdurulur.
-3. `JYM_REVOKE_KEYS_ON_BLOCK=true` ve saldırı anahtarın ele geçirildiğini gösteren bir sınıftaysa
+3. `GW_REVOKE_KEYS_ON_BLOCK=true` ve saldırı anahtarın ele geçirildiğini gösteren bir sınıftaysa
    (veri sızdırma, ransomware, toplu silme, credential misuse) doğrulanmış, mevcut anahtar **iptal edilir**.
-4. `JYM_LOCK_BUCKET_ON_DESTRUCTIVE_ATTACK=true` ve saldırı yıkıcıysa (ransomware, toplu silme) hedef
+4. `GW_LOCK_BUCKET_ON_DESTRUCTIVE_ATTACK=true` ve saldırı yıkıcıysa (ransomware, toplu silme) hedef
    kova **salt okunur kilide** (lockdown) alınır; operatör açana kadar yazma/silme 423 döner.
 
 Zaten yürürlükte olan eylemler tekrarlanmaz. Blok uyarılarının ciddiyeti en az HIGH'tır. Aynı
@@ -356,7 +356,7 @@ Bu bir araştırma/eğitim prototipidir. Bilinen sınırlamalar:
   bir süre "yeni" görünür ve yeniden başlatma sırasında süren bir saldırının geçmişi unutulur. Yasaklar,
   uyarılar ve kilitler SQLite'ta kalıcıdır. Birden fazla ağ geçidi örneği durum paylaşmaz.
 - **Coğrafi bilgi.** Ülke yalnızca güvenilir bir vekilin `X-Geo-Country` başlığından gelir
-  (`JYM_TRUST_PROXY_HEADERS=true`); aksi hâlde ülke özellikleri ve ilgili kurallar devre dışı kalır
+  (`GW_TRUST_PROXY_HEADERS=true`); aksi hâlde ülke özellikleri ve ilgili kurallar devre dışı kalır
   (`new_country` hep 0, `distinct_countries_window` 1 — eğitim dağılımının içinde; bu yüzden coğrafi bilgi
   olmadan benign yanlış pozitifler artmaz, ama kimlik bilgisi kötüye kullanımı büyük ölçüde görünmez olur).
 - **İçerik görünürlüğü.** Entropi yalnızca ağ geçidinden geçen yazmalarda hesaplanır; depolamaya ağ
@@ -368,4 +368,4 @@ Bu bir araştırma/eğitim prototipidir. Bilinen sınırlamalar:
   aynı anahtarın **eski** bir blobunu geri yükleyebilir ve ağ geçidi bunu geçerli olarak sunar. Bloblar
   nesneler arasında taşınamaz/takas edilemez; aynı nesnenin eski sürümüne dönüş ise tespit edilmez.
   Boyutlar (olay `bytes_transferred`, listeleme `size`) doğrulanmış zarf uzunluğundan türetilir,
-  doğrulanmamış `jym-plaintext-size` meta verisinden değil.
+  doğrulanmamış `gw-plaintext-size` meta verisinden değil.

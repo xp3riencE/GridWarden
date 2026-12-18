@@ -12,12 +12,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import jyuneslymer.detection.engine as engine_mod
-from jyuneslymer.config import Settings
-from jyuneslymer.detection import training
-from jyuneslymer.detection.anomaly import AnomalyDetector
-from jyuneslymer.detection.classifier import AttackClassifier
-from jyuneslymer.detection.engine import (
+import gridwarden.detection.engine as engine_mod
+from gridwarden.config import Settings
+from gridwarden.detection import training
+from gridwarden.detection.anomaly import AnomalyDetector
+from gridwarden.detection.classifier import AttackClassifier
+from gridwarden.detection.engine import (
     ANOMALY_FILE,
     CLASSIFIER_FILE,
     MANIFEST_FILE,
@@ -27,9 +27,9 @@ from jyuneslymer.detection.engine import (
     load_bundle,
     save_bundle,
 )
-from jyuneslymer.features import FEATURE_NAMES, FEATURE_VERSION, build_matrix
-from jyuneslymer.models import AccessEvent, Action, AttackType, Verdict
-from jyuneslymer.simulator import generate_dataset
+from gridwarden.features import FEATURE_NAMES, FEATURE_VERSION, build_matrix
+from gridwarden.models import AccessEvent, Action, AttackType, Verdict
+from gridwarden.simulator import generate_dataset
 
 T0 = datetime(2025, 3, 3, 10, 0, tzinfo=UTC)
 

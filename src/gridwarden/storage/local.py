@@ -3,8 +3,13 @@
 On-disk layout::
 
     <root>/<bucket>/<key>                      object bytes (already encrypted by the gateway)
-    <root>/.jym-meta/<bucket>/<sha256(key)>.json   sidecar metadata {"key": ..., "metadata": {...}}
-    <root>/.jym-tmp/                           staging area for atomic writes
+    <root>/.gw-meta/<bucket>/<sha256(key)>.json   sidecar metadata {"key": ..., "metadata": {...}}
+    <root>/.gw-tmp/                           staging area for atomic writes
+
+Versions up to 0.1.0 (named JyuneslyMer) used ``.jym-meta`` / ``.jym-tmp``. Sidecars in
+the legacy metadata directory are still read (and removed together with their object), so
+objects written by those versions stay readable, listable and deletable; new metadata is
+only written below ``.gw-meta``.
 
 Valid bucket names must start with ``[a-z0-9]``, so the dot-prefixed internal
 directories can never collide with a bucket, and metadata files are named by a
@@ -30,7 +35,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from jyuneslymer.storage.base import (
+from gridwarden.storage.base import (
     BucketNotFound,
     InvalidName,
     ObjectInfo,
@@ -43,8 +48,11 @@ from jyuneslymer.storage.base import (
 
 logger = logging.getLogger(__name__)
 
-META_DIR = ".jym-meta"
-TMP_DIR = ".jym-tmp"
+META_DIR = ".gw-meta"
+TMP_DIR = ".gw-tmp"
+# Internal directories of v0.1.0: metadata is read from here as a fallback, never written.
+LEGACY_META_DIR = ".jym-meta"
+LEGACY_TMP_DIR = ".jym-tmp"
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_BINARY = getattr(os, "O_BINARY", 0)
 _MAX_META_BYTES = 64 * 1024
@@ -93,6 +101,10 @@ class LocalStorage(StorageBackend):
         self._tmp_root = self._root / TMP_DIR
         self._meta_root.mkdir(exist_ok=True, mode=0o700)
         self._tmp_root.mkdir(exist_ok=True, mode=0o700)
+        self._legacy_meta_root = self._root / LEGACY_META_DIR
+        # The legacy staging area only ever held in-flight temporary files; drop it if empty.
+        with contextlib.suppress(OSError):
+            (self._root / LEGACY_TMP_DIR).rmdir()
         self._max_path_bytes = max(256, _path_max(self._root) - _PATH_MARGIN)
         # Serialises mutations so directory pruning cannot race with writes.
         self._lock = threading.RLock()
@@ -131,9 +143,16 @@ class LocalStorage(StorageBackend):
             raise InvalidName(f"object key traverses a symlink: {key!r}")
         return path
 
-    def _meta_path(self, bucket: str, key: str) -> Path:
+    def _meta_path(self, bucket: str, key: str, *, legacy: bool = False) -> Path:
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-        return self._meta_root / bucket / f"{digest}.json"
+        meta_root = self._legacy_meta_root if legacy else self._meta_root
+        return meta_root / bucket / f"{digest}.json"
+
+    def _unlink_meta(self, bucket: str, key: str) -> None:
+        """Remove the metadata sidecar of an object, including a legacy (v0.1.0) one."""
+        for legacy in (False, True):
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                self._meta_path(bucket, key, legacy=legacy).unlink()
 
     # --------------------------------------------------------------- helpers
     def _atomic_write(self, target: Path, data: bytes) -> None:
@@ -150,14 +169,21 @@ class LocalStorage(StorageBackend):
                 tmp.unlink()
 
     def _read_meta(self, bucket: str, key: str) -> dict[str, str]:
-        path = self._meta_path(bucket, key)
-        try:
-            fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_BINARY)
-        except (FileNotFoundError, NotADirectoryError):
-            return {}
-        except OSError as exc:
-            logger.warning("cannot open metadata for %s/%s: %s", bucket, key, exc.strerror)
-            return {}
+        for legacy in (False, True):
+            try:
+                fd = os.open(
+                    self._meta_path(bucket, key, legacy=legacy),
+                    os.O_RDONLY | _O_NOFOLLOW | _O_BINARY,
+                )
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # fall back to the legacy sidecar location
+            except OSError as exc:
+                logger.warning("cannot open metadata for %s/%s: %s", bucket, key, exc.strerror)
+                return {}
+            return self._parse_meta(fd, bucket, key)
+        return {}
+
+    def _parse_meta(self, fd: int, bucket: str, key: str) -> dict[str, str]:
         with os.fdopen(fd, "rb") as fh:
             raw = fh.read(_MAX_META_BYTES + 1)
         try:
@@ -251,6 +277,9 @@ class LocalStorage(StorageBackend):
                 else:
                     with contextlib.suppress(FileNotFoundError):
                         meta_path.unlink()
+                # A sidecar left by v0.1.0 must not resurface for the overwritten object.
+                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                    self._meta_path(bucket, key, legacy=True).unlink()
                 self._atomic_write(path, data)
             except OSError as exc:
                 if exc.errno == errno.ENAMETOOLONG:
@@ -293,8 +322,7 @@ class LocalStorage(StorageBackend):
                 path.unlink()
             except FileNotFoundError as exc:
                 raise ObjectNotFound(f"{bucket}/{key}") from exc
-            with contextlib.suppress(FileNotFoundError):
-                self._meta_path(bucket, key).unlink()
+            self._unlink_meta(bucket, key)
             self._prune_empty_dirs(path.parent, self._root / bucket)
 
     def _walk_keys(self, bucket_dir: Path, start: Path) -> Iterator[str]:

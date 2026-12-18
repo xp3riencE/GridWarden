@@ -21,7 +21,7 @@
 
 ## Tespit değişiklikleri için / For detection changes
 
-<!-- `jyuneslymer train` çıktısının önce/sonra karşılaştırması: benign alert/block oranı,
+<!-- `gridwarden train` çıktısının önce/sonra karşılaştırması: benign alert/block oranı,
      saldırı türü başına olay tespiti (incident detection), classifier macro F1. -->
 
 ```text

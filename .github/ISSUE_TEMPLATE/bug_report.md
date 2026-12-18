@@ -9,7 +9,7 @@ assignees: ""
 <!--
 GÜVENLİK AÇIKLARINI BURADA BİLDİRMEYİN. SECURITY.md dosyasındaki gizli bildirim sürecini kullanın.
 DO NOT REPORT SECURITY VULNERABILITIES HERE. Use the private process described in SECURITY.md.
-Gizli bilgileri (API anahtarları, JYM_ADMIN_TOKEN, JYM_MASTER_KEY, S3 kimlik bilgileri) paylaşmayın.
+Gizli bilgileri (API anahtarları, GW_ADMIN_TOKEN, GW_MASTER_KEY, S3 kimlik bilgileri) paylaşmayın.
 -->
 
 ## Açıklama / Description
@@ -34,7 +34,7 @@ Hatanın kısa ve net açıklaması.
 
 ## Ortam / Environment
 
-- JyuneslyMer sürümü veya commit: <!-- jyuneslymer --version -->
+- GridWarden sürümü veya commit: <!-- gridwarden --version -->
 - Kurulum: <!-- pip / docker compose / diğer -->
 - Depolama arka ucu: <!-- local / s3 (MinIO, AWS, ...) -->
 - İşletim sistemi ve Python sürümü:

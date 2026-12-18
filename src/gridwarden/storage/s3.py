@@ -1,6 +1,6 @@
 """S3-compatible storage backend (AWS S3, MinIO, Ceph RGW, Wasabi, R2, ...).
 
-``boto3`` is an optional dependency (``pip install jyuneslymer[s3]``) and is only
+``boto3`` is an optional dependency (``pip install gridwarden[s3]``) and is only
 imported when an :class:`S3Storage` is constructed. Object metadata is stored as
 S3 user metadata (``x-amz-meta-*``); S3 lower-cases metadata keys, so keys are
 lower-cased on write for consistent round trips. ``bucket_prefix`` is prepended
@@ -13,8 +13,8 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
-from jyuneslymer.models import utcnow
-from jyuneslymer.storage.base import (
+from gridwarden.models import utcnow
+from gridwarden.storage.base import (
     BucketNotFound,
     InvalidName,
     ObjectInfo,
@@ -45,7 +45,7 @@ def _import_boto3() -> Any:
         import boto3
     except ImportError as exc:  # pragma: no cover - exercised only without boto3
         raise StorageError(
-            "the S3 backend requires boto3; install it with `pip install jyuneslymer[s3]`"
+            "the S3 backend requires boto3; install it with `pip install gridwarden[s3]`"
         ) from exc
     return boto3
 

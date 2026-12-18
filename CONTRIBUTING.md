@@ -1,6 +1,6 @@
 # Katkıda Bulunma Rehberi / Contributing
 
-JyuneslyMer'e katkıda bulunmak istediğiniz için teşekkürler! Hata bildirimleri, dokümantasyon
+GridWarden'e katkıda bulunmak istediğiniz için teşekkürler! Hata bildirimleri, dokümantasyon
 iyileştirmeleri, yeni tespit kuralları, yeni depolama arka uçları ve model geliştirmeleri memnuniyetle
 karşılanır. Katılarak [Davranış Kuralları](CODE_OF_CONDUCT.md)'na uymayı kabul etmiş olursunuz.
 
@@ -12,8 +12,8 @@ karşılanır. Katılarak [Davranış Kuralları](CODE_OF_CONDUCT.md)'na uymayı
 Gereksinimler: Python 3.11+ (3.13 önerilir), `git`, isteğe bağlı olarak Docker.
 
 ```bash
-git clone https://github.com/<kullanici-adiniz>/JyuneslyMer.git
-cd JyuneslyMer
+git clone https://github.com/<kullanici-adiniz>/GridWarden.git
+cd GridWarden
 python -m venv .venv
 . .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"         # veya: make install
@@ -54,7 +54,7 @@ Sık kullanılan komutlar (`Makefile`):
 
 ## Özel dikkat gerektiren alanlar
 
-- **`src/jyuneslymer/models.py`, `features.py`, `config.py`, `storage/base.py`** bileşenler arası
+- **`src/gridwarden/models.py`, `features.py`, `config.py`, `storage/base.py`** bileşenler arası
   sözleşmedir. Değiştirirken tüm tüketicileri güncelleyin.
 - **`FEATURE_NAMES`**: sırasını değiştirmeyin veya yeniden adlandırmayın. Yeni bir özellik eklerseniz
   sona ekleyin ve `FEATURE_VERSION` değerini artırın (eski modeller otomatik olarak reddedilir ve
@@ -62,7 +62,7 @@ Sık kullanılan komutlar (`Makefile`):
 - **Tespit kuralları** (`detection/rules.py`): her kural yüksek kesinlik (precision) hedeflemeli ve
   simülatördeki "zor negatifler" (gece yedeklemesi, ETL, medya yüklemeleri, senkronizasyon
   istemcileri) üzerinde sessiz kalmalıdır. Yeni bir kural eklediğinizde hem pozitif hem negatif test
-  yazın ve `jyuneslymer train` raporundaki benign yanlış pozitif oranını kontrol edin.
+  yazın ve `gridwarden train` raporundaki benign yanlış pozitif oranını kontrol edin.
 - **Şifreleme** (`crypto.py`): blob formatı değişikliği yeni bir sürüm baytı gerektirir; eski
   sürümler okunabilir kalmalıdır.
 

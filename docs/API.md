@@ -1,6 +1,6 @@
 # HTTP API
 
-JyuneslyMer ağ geçidi iki API sunar:
+GridWarden ağ geçidi iki API sunar:
 
 - **İstemci API'si (`/v1`)**: nesne depolama işlemleri. Her istek bir `AccessEvent`'e dönüşür, tespit
   motorundan geçer ve gerekirse engellenir.
@@ -10,8 +10,8 @@ JyuneslyMer ağ geçidi iki API sunar:
 Varsayılan adres `http://localhost:8080`. Örneklerde:
 
 ```bash
-export JYM=http://localhost:8080
-export ADMIN_TOKEN="$(cat data/admin.token)"   # veya JYM_ADMIN_TOKEN değeriniz
+export GW=http://localhost:8080
+export ADMIN_TOKEN="$(cat data/admin.token)"   # veya GW_ADMIN_TOKEN değeriniz
 ```
 
 Tüm hata gövdeleri `{"error": "<mesaj>"}` biçimindedir. Mesajlar sabit ve geneldir: risk skorları, kural
@@ -27,12 +27,14 @@ ve olay kayıtlarında bulunur).
 API anahtarı iki başlıktan biriyle gönderilir:
 
 ```http
-Authorization: Bearer jym_<key_id>_<secret>
-X-API-Key: jym_<key_id>_<secret>
+Authorization: Bearer gw_<key_id>_<secret>
+X-API-Key: gw_<key_id>_<secret>
 ```
 
-- Anahtar biçimi: `jym_<key_id>_<secret>`; `key_id` 12 küçük harfli onaltılık karakter,
+- Anahtar biçimi: `gw_<key_id>_<secret>`; `key_id` 12 küçük harfli onaltılık karakter,
   `secret` = `secrets.token_urlsafe(32)`.
+- v0.1.0'ın (eski adı JyuneslyMer) ürettiği `jym_<key_id>_<secret>` anahtarları da kabul edilir;
+  yeni anahtarlar her zaman `gw_` önekiyle üretilir.
 - Veritabanında yalnızca `sha256(secret)` saklanır; karşılaştırma sabit zamanlıdır (`hmac.compare_digest`).
   Düz metin anahtar oluşturulduğunda **bir kez** gösterilir.
 - Principal (tespitte kullanılan kimlik) = `key_id`.
@@ -42,19 +44,19 @@ X-API-Key: jym_<key_id>_<secret>
 ### Yönetici
 
 ```http
-X-Admin-Token: <JYM_ADMIN_TOKEN>
+X-Admin-Token: <GW_ADMIN_TOKEN>
 ```
 
-- Sabit zamanlı karşılaştırılır. `JYM_ADMIN_TOKEN` ayarlı değilse yönetici API'si **503** döner
-  (devre dışı). `jyuneslymer serve` token ayarlı değilse bir tane üretip `<data_dir>/admin.token`
+- Sabit zamanlı karşılaştırılır. `GW_ADMIN_TOKEN` ayarlı değilse yönetici API'si **503** döner
+  (devre dışı). `gridwarden serve` token ayarlı değilse bir tane üretip `<data_dir>/admin.token`
   (mod 0600) dosyasına yazar.
 - Aynı istemciden 5 dakika içinde 10 hatalı denemeden sonra **429** (`Retry-After` başlığıyla).
 - Hatalı/eksik token: **401** `{"error": "admin authentication required"}`.
 
 ### İstemci IP'si ve ülke
 
-- `JYM_TRUST_PROXY_HEADERS=false` (varsayılan): IP = TCP bağlantısının uç adresi, ülke bilinmiyor.
-- `JYM_TRUST_PROXY_HEADERS=true`: IP = `X-Forwarded-For` başlığının **ilk** girdisi (geçersizse bağlantı
+- `GW_TRUST_PROXY_HEADERS=false` (varsayılan): IP = TCP bağlantısının uç adresi, ülke bilinmiyor.
+- `GW_TRUST_PROXY_HEADERS=true`: IP = `X-Forwarded-For` başlığının **ilk** girdisi (geçersizse bağlantı
   adresi), ülke = `X-Geo-Country` (ISO-3166 alfa-2, ör. `TR`). Yalnızca bu başlıkları üzerine yazan
   güvenilir bir ters vekil arkasında veya canlı demo için açın.
 
@@ -71,16 +73,16 @@ X-Admin-Token: <JYM_ADMIN_TOKEN>
 | `GET`    | `/v1/buckets/{bucket}/objects?prefix=&limit=&start_after=` | 200 `{"objects":[{"key","size","last_modified"}],"is_truncated","next_start_after"}` | Listele (sayfalı) |
 
 - `{key}` eğik çizgi içerebilir (`reports/2026/q1.pdf`), en fazla 1024 karakter. Kova adları S3
-  kurallarını izler (küçük harf, rakam, `.` ve `-`, 3–63 karakter; `JYM_S3_BUCKET_PREFIX` ayarlıysa en
+  kurallarını izler (küçük harf, rakam, `.` ve `-`, 3–63 karakter; `GW_S3_BUCKET_PREFIX` ayarlıysa en
   fazla 63 − önek uzunluğu). Arka ucun sınırını aşan adlar (önekle uzayan kova adı, yerel arka uçta
   `PATH_MAX`'ı aşan anahtar yolu) her işlemde 400 döner.
 - `limit` 1–1000 (varsayılan 1000), `prefix` ve `start_after` en fazla 1024 karakter. Liste anahtar
   sırasındadır; eşleşen nesne sayısı `limit`'i aşıyorsa `is_truncated: true` ve `next_start_after`
   (sayfanın son anahtarı) döner — sonraki sayfa için `start_after=<next_start_after>` gönderin.
-- Yükleme boyutu `JYM_MAX_OBJECT_SIZE` (varsayılan 100 MiB) ile sınırlıdır. Kimlik doğrulama ve gövdeden
+- Yükleme boyutu `GW_MAX_OBJECT_SIZE` (varsayılan 100 MiB) ile sınırlıdır. Kimlik doğrulama ve gövdeden
   bağımsız tüm kontroller **gövde okunmadan önce** yapılır; kimliği doğrulanmamış veya engellenmiş
   istemciler ağ geçidine büyük yükler tamponlatamaz. Eşzamanlı yüklemelerin toplam tamponu
-  `JYM_MAX_BUFFERED_UPLOAD_BYTES` ile (503), gövdenin gönderilme süresi `JYM_UPLOAD_TIMEOUT_SECONDS` ile
+  `GW_MAX_BUFFERED_UPLOAD_BYTES` ile (503), gövdenin gönderilme süresi `GW_UPLOAD_TIMEOUT_SECONDS` ile
   (408) sınırlıdır.
 - Gövde geldikten sonra, depolamaya yazmadan hemen önce yasaklar, anahtar iptali ve kova kilidi **yeniden**
   kontrol edilir (silme ve kova oluşturmada da): gövde aktarılırken uygulanan bir sınırlandırma, önceden
@@ -98,11 +100,11 @@ X-Admin-Token: <JYM_ADMIN_TOKEN>
 | 400 | `{"error":"invalid bucket or object name"}` | Geçersiz kova/nesne adı veya prefix |
 | 400 | `{"error":"incomplete request body"}` | İstemci yükleme sırasında bağlantıyı kesti (INFO olarak loglanır) |
 | 401 | `{"error":"authentication required"}` | Anahtar yok, hatalı, bilinmiyor veya iptal edilmiş (yükleme gövdesi beklenirken iptal edilmiş olması dahil) |
-| 408 | `{"error":"request body timeout"}` | Yükleme gövdesi `JYM_UPLOAD_TIMEOUT_SECONDS` içinde tamamlanmadı |
+| 408 | `{"error":"request body timeout"}` | Yükleme gövdesi `GW_UPLOAD_TIMEOUT_SECONDS` içinde tamamlanmadı |
 | 403 | `{"error":"request blocked by security policy","event_id":"..."}` | Tespit motoru BLOCK verdi veya IP/principal yasaklı |
 | 403 | `{"error":"access to bucket denied"}` | Anahtarın `allowed_buckets` listesinde olmayan kova |
 | 404 | `{"error":"not found"}` | Kova veya nesne yok |
-| 413 | `{"error":"object too large"}` | `JYM_MAX_OBJECT_SIZE` aşıldı |
+| 413 | `{"error":"object too large"}` | `GW_MAX_OBJECT_SIZE` aşıldı |
 | 422 | `{"error":"invalid request parameters"}` | Sorgu parametresi doğrulaması |
 | 423 | `{"error":"bucket is locked"}` | Kilitli kovaya yazma/silme (okuma ve listeleme serbest) |
 | 500 | `{"error":"internal server error"}` | Örn. bütünlük hatası (şifreli blob değiştirilmiş/taşınmış) |
@@ -115,23 +117,23 @@ X-Admin-Token: <JYM_ADMIN_TOKEN>
 ### Örnekler (curl)
 
 ```bash
-export KEY="jym_..."   # POST /admin/keys veya `jyuneslymer create-key` çıktısı
+export KEY="gw_..."    # POST /admin/keys veya `gridwarden create-key` çıktısı
 
 # kova oluştur
-curl -sS -X PUT "$JYM/v1/buckets/finance" -H "Authorization: Bearer $KEY"
+curl -sS -X PUT "$GW/v1/buckets/finance" -H "Authorization: Bearer $KEY"
 
 # yükle
-curl -sS -X PUT "$JYM/v1/buckets/finance/objects/reports/q1.pdf" \
+curl -sS -X PUT "$GW/v1/buckets/finance/objects/reports/q1.pdf" \
      -H "Authorization: Bearer $KEY" --data-binary @q1.pdf
 
 # listele
-curl -sS "$JYM/v1/buckets/finance/objects?prefix=reports/&limit=50" -H "X-API-Key: $KEY"
+curl -sS "$GW/v1/buckets/finance/objects?prefix=reports/&limit=50" -H "X-API-Key: $KEY"
 
 # indir
-curl -sS -o q1.pdf "$JYM/v1/buckets/finance/objects/reports/q1.pdf" -H "Authorization: Bearer $KEY"
+curl -sS -o q1.pdf "$GW/v1/buckets/finance/objects/reports/q1.pdf" -H "Authorization: Bearer $KEY"
 
 # sil
-curl -sS -X DELETE "$JYM/v1/buckets/finance/objects/reports/q1.pdf" -H "Authorization: Bearer $KEY"
+curl -sS -X DELETE "$GW/v1/buckets/finance/objects/reports/q1.pdf" -H "Authorization: Bearer $KEY"
 ```
 
 ---
@@ -200,23 +202,23 @@ attack_confidence, anomaly_score, reasons`.
 
 ```bash
 # anahtar oluştur (yalnızca 'finance' kovasına)
-curl -sS -X POST "$JYM/admin/keys" -H "X-Admin-Token: $ADMIN_TOKEN" \
+curl -sS -X POST "$GW/admin/keys" -H "X-Admin-Token: $ADMIN_TOKEN" \
      -H "Content-Type: application/json" \
      -d '{"name": "muhasebe-uygulamasi", "allowed_buckets": ["finance"]}'
 
 # açık kritik uyarılar
-curl -sS "$JYM/admin/alerts?severity=critical&unacknowledged_only=true" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS "$GW/admin/alerts?severity=critical&unacknowledged_only=true" -H "X-Admin-Token: $ADMIN_TOKEN"
 
 # yasakları listele / kaldır
-curl -sS "$JYM/admin/bans" -H "X-Admin-Token: $ADMIN_TOKEN"
-curl -sS -X DELETE "$JYM/admin/bans/<ban_id>" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS "$GW/admin/bans" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS -X DELETE "$GW/admin/bans/<ban_id>" -H "X-Admin-Token: $ADMIN_TOKEN"
 
 # ransomware sonrası kova kilidini aç (önce olayı inceleyin!)
-curl -sS -X DELETE "$JYM/admin/lockdowns/finance" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS -X DELETE "$GW/admin/lockdowns/finance" -H "X-Admin-Token: $ADMIN_TOKEN"
 
 # son 24 saatin istatistikleri, model durumu
-curl -sS "$JYM/admin/stats?hours=24" -H "X-Admin-Token: $ADMIN_TOKEN"
-curl -sS "$JYM/admin/model" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS "$GW/admin/stats?hours=24" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS "$GW/admin/model" -H "X-Admin-Token: $ADMIN_TOKEN"
 ```
 
 ---
@@ -236,4 +238,4 @@ ve katı İçerik Güvenliği Politikası (CSP) buna izin vermediği için kapal
 Her yanıt şunları içerir: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, katı `Content-Security-Policy`, `Cross-Origin-Opener-Policy` ve
 `Cross-Origin-Resource-Policy: same-origin`, `Permissions-Policy`, `Cache-Control: no-store` (API) /
-`no-cache` (pano). CORS yalnızca `JYM_ALLOWED_ORIGINS` ayarlanmışsa etkindir.
+`no-cache` (pano). CORS yalnızca `GW_ALLOWED_ORIGINS` ayarlanmışsa etkindir.

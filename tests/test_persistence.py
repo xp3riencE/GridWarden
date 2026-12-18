@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jyuneslymer.models import (
+from gridwarden.models import (
     AccessEvent,
     Action,
     Alert,
@@ -21,7 +21,7 @@ from jyuneslymer.models import (
     Verdict,
     utcnow,
 )
-from jyuneslymer.persistence import MAX_TIMELINE_BUCKETS, SCHEMA_VERSION, Database
+from gridwarden.persistence import MAX_TIMELINE_BUCKETS, SCHEMA_VERSION, Database
 
 T0 = datetime(2026, 1, 5, 10, 15, tzinfo=UTC)
 
@@ -82,7 +82,7 @@ def make_alert(**kw: object) -> Alert:
 
 
 def test_file_database_wal_permissions_and_reopen(tmp_path: Path) -> None:
-    path = tmp_path / "sub" / "jym.db"
+    path = tmp_path / "sub" / "gw.db"
     db = Database(path)
     record, key = db.create_api_key("svc")
     mode = db._query("PRAGMA journal_mode")[0][0]
@@ -99,7 +99,7 @@ def test_file_database_wal_permissions_and_reopen(tmp_path: Path) -> None:
 
 
 def test_newer_schema_is_rejected(tmp_path: Path) -> None:
-    path = tmp_path / "jym.db"
+    path = tmp_path / "gw.db"
     db = Database(path)
     db._query("INSERT INTO schema_version (version, applied_at) VALUES (999, 'x')")
     db.close()
@@ -112,7 +112,7 @@ def test_newer_schema_is_rejected(tmp_path: Path) -> None:
 
 def test_create_and_verify_api_key(db: Database) -> None:
     record, key = db.create_api_key("backup-job", allowed_buckets=["photos", "docs"])
-    assert key.startswith(f"jym_{record.key_id}_")
+    assert key.startswith(f"gw_{record.key_id}_")
     assert len(record.key_id) == 12
     assert all(c in "0123456789abcdef" for c in record.key_id)
     assert record.allowed_buckets == ["photos", "docs"]
@@ -150,19 +150,19 @@ def test_tampered_secret_is_rejected(db: Database) -> None:
     "value",
     [
         "",
-        "jym_",
-        "jym_abc_def",
-        "jym_ABCDEFABCDEF_" + "a" * 43,  # uppercase key id
-        "jym_abcdefabcdef_" + "a" * 42,  # secret too short
-        "jym_abcdefabcdef_" + "a" * 44,  # secret too long
-        "jym_abcdefabcdef_" + "a" * 42 + "!",  # bad alphabet
+        "gw_",
+        "gw_abc_def",
+        "gw_ABCDEFABCDEF_" + "a" * 43,  # uppercase key id
+        "gw_abcdefabcdef_" + "a" * 42,  # secret too short
+        "gw_abcdefabcdef_" + "a" * 44,  # secret too long
+        "gw_abcdefabcdef_" + "a" * 42 + "!",  # bad alphabet
         "xyz_abcdefabcdef_" + "a" * 43,
-        "jym_abcdefabcdef_" + "a" * 43 + "\n",
-        "jym_abcdefabcdef_" + "a" * 5000,
-        "Bearer jym_abcdefabcdef_" + "a" * 43,
+        "gw_abcdefabcdef_" + "a" * 43 + "\n",
+        "gw_abcdefabcdef_" + "a" * 5000,
+        "Bearer gw_abcdefabcdef_" + "a" * 43,
         None,
         12345,
-        b"jym_abcdefabcdef_" + b"a" * 43,
+        b"gw_abcdefabcdef_" + b"a" * 43,
     ],
 )
 def test_malformed_keys_return_none(db: Database, value: object) -> None:
@@ -172,7 +172,7 @@ def test_malformed_keys_return_none(db: Database, value: object) -> None:
 
 
 def test_parse_key_id_does_not_check_secret() -> None:
-    assert Database.parse_key_id("jym_abcdefabcdef_" + "a" * 43) == "abcdefabcdef"
+    assert Database.parse_key_id("gw_abcdefabcdef_" + "a" * 43) == "abcdefabcdef"
 
 
 def test_revoke_api_key(db: Database) -> None:

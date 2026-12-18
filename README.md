@@ -1,13 +1,15 @@
-# JyuneslyMer
+# GridWarden
+
+*Eski adı: JyuneslyMer · formerly JyuneslyMer*
 
 **Bulut depolama için yapay zekâ destekli güvenlik katmanı** — bulutta saklanan verilerin sızdırılmasını,
 çalınmasını, fidye yazılımıyla şifrelenmesini ve silinmesini gerçek zamanlı olarak tespit eder ve durdurur.
 
-[![CI](https://github.com/xp3riencE/JyuneslyMer/actions/workflows/ci.yml/badge.svg)](https://github.com/xp3riencE/JyuneslyMer/actions/workflows/ci.yml)
+[![CI](https://github.com/xp3riencE/GridWarden/actions/workflows/ci.yml/badge.svg)](https://github.com/xp3riencE/GridWarden/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-> **Uyarı:** JyuneslyMer bir **araştırma ve eğitim projesidir**. Modeller sentetik (simüle edilmiş)
+> **Uyarı:** GridWarden bir **araştırma ve eğitim projesidir**. Modeller sentetik (simüle edilmiş)
 > trafikle eğitilir. Üretim ortamında kullanmadan önce bağımsız bir güvenlik incelemesinden geçirin,
 > modelleri kendi trafiğinizle yeniden eğitin ve eşikleri ayarlayın. Yazılım "OLDUĞU GİBİ", hiçbir garanti
 > olmaksızın sunulur (bkz. [LICENSE](LICENSE)).
@@ -16,7 +18,7 @@
 
 ## English summary
 
-JyuneslyMer is an open-source (MIT) **AI-powered protection layer for S3-compatible object storage**.
+GridWarden is an open-source (MIT) **AI-powered protection layer for S3-compatible object storage**.
 A security gateway sits in front of the storage; every request becomes an `AccessEvent`, behavioural
 features are extracted over sliding windows, and a **hybrid detection engine** — explainable rules +
 unsupervised anomaly detection (IsolationForest + autoencoder, calibrated on benign traffic) + a supervised
@@ -50,7 +52,7 @@ English): [Architecture](docs/ARCHITECTURE.md) · [Detection](docs/DETECTION.md)
 
 ## Neye karşı korur?
 
-| Tehdit | Örnek | JyuneslyMer'in yanıtı |
+| Tehdit | Örnek | GridWarden'in yanıtı |
 | ------ | ----- | --------------------- |
 | **Veri sızıntısı / sızdırma (exfiltration)** | Çalınan bir API anahtarıyla yeni bir ülkeden yüzlerce nesnenin indirilmesi | İstek engellenir, IP ve anahtar yasaklanır, anahtar iptal edilir |
 | **Fidye yazılımı (ransomware)** | Nesnelerin okunup yerinde yüksek entropili (şifreli) veriyle üzerine yazılması | Engelleme + kova salt okunur kilide alınır |
@@ -115,8 +117,8 @@ Ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ve [docs/DETECTION.md
 ### Seçenek 1 — Docker Compose (MinIO + ağ geçidi)
 
 ```bash
-git clone https://github.com/xp3riencE/JyuneslyMer.git
-cd JyuneslyMer
+git clone https://github.com/xp3riencE/GridWarden.git
+cd GridWarden
 cp .env.example .env          # MINIO_ROOT_PASSWORD vb. değerleri değiştirin
 docker compose up -d --build  # veya: make docker-up
 docker compose exec gateway cat /data/admin.token   # pano için yönetici anahtarı
@@ -131,29 +133,43 @@ kurallarla korumaya devam eder; durum `GET /healthz` → `"models_ready"`.
 ### Seçenek 2 — pip ile
 
 ```bash
-git clone https://github.com/xp3riencE/JyuneslyMer.git
-cd JyuneslyMer
+git clone https://github.com/xp3riencE/GridWarden.git
+cd GridWarden
 python3 -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"        # S3 için yalnızca çalışma zamanı: pip install ".[s3]"
 
-jyuneslymer train              # isteğe bağlı: modelleri önceden eğit ve raporu gör
-jyuneslymer serve              # http://localhost:8080
+gridwarden train               # isteğe bağlı: modelleri önceden eğit ve raporu gör
+gridwarden serve               # http://localhost:8080
 ```
 
-`JYM_ADMIN_TOKEN` ayarlı değilse `serve` bir yönetici anahtarı üretip `data/admin.token` dosyasına
+`GW_ADMIN_TOKEN` ayarlı değilse `serve` bir yönetici anahtarı üretip `data/admin.token` dosyasına
 (mod 0600) yazar: `cat data/admin.token`. Ana şifreleme anahtarı da ilk açılışta `data/master.key`
 olarak üretilir — **yedekleyin**, kaybedilirse şifreli nesneler kurtarılamaz.
 
 Diğer komutlar:
 
 ```bash
-jyuneslymer keygen                                   # yeni ana anahtar (JYM_MASTER_KEY için)
-jyuneslymer create-key --name muhasebe --bucket finance   # istemci API anahtarı (bir kez gösterilir)
-jyuneslymer evaluate                                 # kayıtlı eğitim raporunu yazdır
-jyuneslymer simulate --out events.jsonl --hours 24   # sentetik etiketli veri kümesi
-jyuneslymer --help
+gridwarden keygen                                    # yeni ana anahtar (GW_MASTER_KEY için)
+gridwarden create-key --name muhasebe --bucket finance    # istemci API anahtarı (bir kez gösterilir)
+gridwarden evaluate                                  # kayıtlı eğitim raporunu yazdır
+gridwarden simulate --out events.jsonl --hours 24    # sentetik etiketli veri kümesi
+gridwarden --help
 ```
+
+### Seçenek 3 — Hazır paketler (PyPI / GHCR)
+
+Klonlamadan, yayınlanmış sürümlerle:
+
+```bash
+pip install "gridwarden[s3]"        # yalnızca yerel disk için: pip install gridwarden
+gridwarden serve
+
+docker pull ghcr.io/xp3rience/gridwarden:latest
+docker run -d --name gridwarden -p 8080:8080 -v gridwarden-data:/data ghcr.io/xp3rience/gridwarden:latest
+```
+
+Sürüm notları ve wheel/sdist dosyaları: [GitHub Releases](https://github.com/xp3riencE/GridWarden/releases).
 
 ## Canlı saldırı demosu
 
@@ -161,26 +177,26 @@ Demo, çalışan bir ağ geçidine HTTP üzerinden gerçek istemciler ve saldır
 anahtarları ve kovalar oluşturur, meşru trafik üretir, ardından her saldırı senaryosunu kendi saldırgan
 adresinden oynatır ve ağ geçidinin saldırıyı kaçıncı istekte durdurduğunu raporlar. Coğrafya
 `X-Forwarded-For` / `X-Geo-Country` başlıklarıyla simüle edildiğinden ağ geçidi
-`JYM_TRUST_PROXY_HEADERS=true` ile başlatılmalıdır.
+`GW_TRUST_PROXY_HEADERS=true` ile başlatılmalıdır.
 
 ```bash
 # Terminal 1
 make serve TRUST_PROXY=true
-#   (eşdeğeri: JYM_TRUST_PROXY_HEADERS=true jyuneslymer serve)
+#   (eşdeğeri: GW_TRUST_PROXY_HEADERS=true gridwarden serve)
 
 # Terminal 2
 make demo
-#   (eşdeğeri: jyuneslymer demo --url http://localhost:8080 --admin-token-file data/admin.token)
+#   (eşdeğeri: gridwarden demo --url http://localhost:8080 --admin-token-file data/admin.token)
 
 # yalnızca belirli senaryolar, JSON rapor:
-jyuneslymer demo --admin-token-file data/admin.token --scenario ransomware --scenario brute_force --json
+gridwarden demo --admin-token-file data/admin.token --scenario ransomware --scenario brute_force --json
 ```
 
 Senaryolar: `brute_force`, `data_exfiltration`, `enumeration`, `ransomware`, `mass_deletion`,
 `credential_misuse`. Demo, tüm senaryolar engellendiyse ve hiçbir meşru istek yanlışlıkla engellenmediyse
 0 çıkış kodu döner. Sonuçları panoda canlı izleyebilirsiniz.
 
-> Demo sırasında `JYM_TRUST_PROXY_HEADERS=true` istemcilerin IP'lerini sahtelemesine izin verir; demodan
+> Demo sırasında `GW_TRUST_PROXY_HEADERS=true` istemcilerin IP'lerini sahtelemesine izin verir; demodan
 > sonra bu ayar olmadan yeniden başlatın.
 
 ## API kullanımı
@@ -188,28 +204,28 @@ Senaryolar: `brute_force`, `data_exfiltration`, `enumeration`, `ransomware`, `ma
 Tam referans: [docs/API.md](docs/API.md).
 
 ```bash
-export JYM=http://localhost:8080
+export GW=http://localhost:8080
 export ADMIN_TOKEN="$(cat data/admin.token)"
 
 # 1) Yönetici: istemci anahtarı oluştur (api_key yalnızca bir kez döner)
-curl -sS -X POST "$JYM/admin/keys" -H "X-Admin-Token: $ADMIN_TOKEN" \
+curl -sS -X POST "$GW/admin/keys" -H "X-Admin-Token: $ADMIN_TOKEN" \
      -H "Content-Type: application/json" -d '{"name": "uygulama", "allowed_buckets": ["finance"]}'
-export KEY="jym_..."   # yanıttaki api_key
+export KEY="gw_..."    # yanıttaki api_key
 
 # 2) İstemci: kova oluştur, yükle, listele, indir, sil
-curl -sS -X PUT "$JYM/v1/buckets/finance" -H "Authorization: Bearer $KEY"
-curl -sS -X PUT "$JYM/v1/buckets/finance/objects/reports/q1.pdf" \
+curl -sS -X PUT "$GW/v1/buckets/finance" -H "Authorization: Bearer $KEY"
+curl -sS -X PUT "$GW/v1/buckets/finance/objects/reports/q1.pdf" \
      -H "Authorization: Bearer $KEY" --data-binary @q1.pdf
-curl -sS "$JYM/v1/buckets/finance/objects?prefix=reports/" -H "X-API-Key: $KEY"
-curl -sS -o q1.pdf "$JYM/v1/buckets/finance/objects/reports/q1.pdf" -H "Authorization: Bearer $KEY"
-curl -sS -X DELETE "$JYM/v1/buckets/finance/objects/reports/q1.pdf" -H "Authorization: Bearer $KEY"
+curl -sS "$GW/v1/buckets/finance/objects?prefix=reports/" -H "X-API-Key: $KEY"
+curl -sS -o q1.pdf "$GW/v1/buckets/finance/objects/reports/q1.pdf" -H "Authorization: Bearer $KEY"
+curl -sS -X DELETE "$GW/v1/buckets/finance/objects/reports/q1.pdf" -H "Authorization: Bearer $KEY"
 
 # 3) Yönetici: uyarılar, yasaklar, istatistikler, model durumu
-curl -sS "$JYM/admin/alerts?severity=critical" -H "X-Admin-Token: $ADMIN_TOKEN"
-curl -sS "$JYM/admin/bans" -H "X-Admin-Token: $ADMIN_TOKEN"
-curl -sS "$JYM/admin/stats" -H "X-Admin-Token: $ADMIN_TOKEN"
-curl -sS "$JYM/admin/model" -H "X-Admin-Token: $ADMIN_TOKEN"
-curl -sS "$JYM/healthz"
+curl -sS "$GW/admin/alerts?severity=critical" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS "$GW/admin/bans" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS "$GW/admin/stats" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS "$GW/admin/model" -H "X-Admin-Token: $ADMIN_TOKEN"
+curl -sS "$GW/healthz"
 ```
 
 Engellenen bir istek şu yanıtı alır (gerekçeler yalnızca yöneticilere gösterilir):
@@ -224,59 +240,59 @@ Diğer hatalar: `401 authentication required`, `403 access to bucket denied`, `4
 
 ## Yapılandırma
 
-Tüm ayarlar `JYM_` önekli ortam değişkenleriyle (veya çalışma dizinindeki `.env` dosyasıyla) yapılır.
+Tüm ayarlar `GW_` önekli ortam değişkenleriyle (veya çalışma dizinindeki `.env` dosyasıyla) yapılır.
 Örnek: [.env.example](.env.example).
 
 | Değişken | Varsayılan | Açıklama |
 | -------- | ---------- | -------- |
 | **Genel** | | |
-| `JYM_DATA_DIR` | `data` | SQLite veritabanı, yerel nesneler, modeller, `master.key`, `admin.token` |
-| `JYM_MODEL_DIR` | `<data_dir>/models` | Model dosyaları ve `report.json` (yalnızca servis tarafından yazılabilir olmalı) |
-| `JYM_LOG_LEVEL` | `INFO` | Ağ geçidi ve uvicorn log seviyesi (`DEBUG`, `INFO`, `WARNING`/`WARN`, `ERROR`, `CRITICAL`) |
+| `GW_DATA_DIR` | `data` | SQLite veritabanı, yerel nesneler, modeller, `master.key`, `admin.token` |
+| `GW_MODEL_DIR` | `<data_dir>/models` | Model dosyaları ve `report.json` (yalnızca servis tarafından yazılabilir olmalı) |
+| `GW_LOG_LEVEL` | `INFO` | Ağ geçidi ve uvicorn log seviyesi (`DEBUG`, `INFO`, `WARNING`/`WARN`, `ERROR`, `CRITICAL`) |
 | **Depolama** | | |
-| `JYM_STORAGE_BACKEND` | `local` | `local` veya `s3` |
-| `JYM_LOCAL_STORAGE_ROOT` | `<data_dir>/objects` | Yerel arka uç dizini |
-| `JYM_S3_ENDPOINT_URL` | — (AWS) | S3 uyumlu uç nokta, ör. `http://localhost:9000` (MinIO) |
-| `JYM_S3_REGION` | `us-east-1` | S3 bölgesi |
-| `JYM_S3_ACCESS_KEY` | — | S3 erişim anahtarı (gizli) |
-| `JYM_S3_SECRET_KEY` | — | S3 gizli anahtarı (gizli) |
-| `JYM_S3_BUCKET_PREFIX` | `""` | Arka uçtaki her kova adının önüne eklenir (kova adları en fazla 63 − önek uzunluğu karakter olabilir) |
+| `GW_STORAGE_BACKEND` | `local` | `local` veya `s3` |
+| `GW_LOCAL_STORAGE_ROOT` | `<data_dir>/objects` | Yerel arka uç dizini |
+| `GW_S3_ENDPOINT_URL` | — (AWS) | S3 uyumlu uç nokta, ör. `http://localhost:9000` (MinIO) |
+| `GW_S3_REGION` | `us-east-1` | S3 bölgesi |
+| `GW_S3_ACCESS_KEY` | — | S3 erişim anahtarı (gizli) |
+| `GW_S3_SECRET_KEY` | — | S3 gizli anahtarı (gizli) |
+| `GW_S3_BUCKET_PREFIX` | `""` | Arka uçtaki her kova adının önüne eklenir (kova adları en fazla 63 − önek uzunluğu karakter olabilir) |
 | **Şifreleme** | | |
-| `JYM_MASTER_KEY` | — | Url-safe base64, 32 bayt (`jyuneslymer keygen`). Yoksa `<data_dir>/master.key` üretilir. **Yedekleyin.** |
+| `GW_MASTER_KEY` | — | Url-safe base64, 32 bayt (`gridwarden keygen`). Yoksa `<data_dir>/master.key` üretilir. **Yedekleyin.** |
 | **Ağ geçidi / kimlik doğrulama** | | |
-| `JYM_HOST` | `0.0.0.0` | Dinleme adresi |
-| `JYM_PORT` | `8080` | Port |
-| `JYM_ADMIN_TOKEN` | — | `/admin/*` ve pano için. Yoksa admin API 503 döner; `jyuneslymer serve` bir tane üretir |
-| `JYM_TRUST_PROXY_HEADERS` | `false` | `X-Forwarded-For` / `X-Geo-Country` başlıklarına güven (yalnızca güvenilir vekil arkasında veya demo) |
-| `JYM_MAX_OBJECT_SIZE` | `104857600` | Bayt cinsinden en büyük nesne (100 MiB) |
-| `JYM_MAX_BUFFERED_UPLOAD_BYTES` | `536870912` | Eşzamanlı tüm yüklemelerin bellekte tamponlayabileceği toplam bayt (512 MiB; en az `JYM_MAX_OBJECT_SIZE`); aşılırsa 503 + `Retry-After`. Tepe bellek kabaca bu değerin 3 katıdır |
-| `JYM_UPLOAD_TIMEOUT_SECONDS` | `300` | Bir yükleme gövdesinin gönderilmesi için azami süre (0 = sınırsız); aşılırsa 408 |
-| `JYM_ALLOWED_ORIGINS` | `[]` | Pano/API için CORS kökenleri (JSON liste) |
+| `GW_HOST` | `0.0.0.0` | Dinleme adresi |
+| `GW_PORT` | `8080` | Port |
+| `GW_ADMIN_TOKEN` | — | `/admin/*` ve pano için. Yoksa admin API 503 döner; `gridwarden serve` bir tane üretir |
+| `GW_TRUST_PROXY_HEADERS` | `false` | `X-Forwarded-For` / `X-Geo-Country` başlıklarına güven (yalnızca güvenilir vekil arkasında veya demo) |
+| `GW_MAX_OBJECT_SIZE` | `104857600` | Bayt cinsinden en büyük nesne (100 MiB) |
+| `GW_MAX_BUFFERED_UPLOAD_BYTES` | `536870912` | Eşzamanlı tüm yüklemelerin bellekte tamponlayabileceği toplam bayt (512 MiB; en az `GW_MAX_OBJECT_SIZE`); aşılırsa 503 + `Retry-After`. Tepe bellek kabaca bu değerin 3 katıdır |
+| `GW_UPLOAD_TIMEOUT_SECONDS` | `300` | Bir yükleme gövdesinin gönderilmesi için azami süre (0 = sınırsız); aşılırsa 408 |
+| `GW_ALLOWED_ORIGINS` | `[]` | Pano/API için CORS kökenleri (JSON liste) |
 | **Tespit** | | |
-| `JYM_WINDOW_SECONDS` | `300` | Davranışsal özellikler için kayan pencere |
-| `JYM_ALERT_THRESHOLD` | `50` | Bu risk skorunun (0–100) üstünde uyarı |
-| `JYM_BLOCK_THRESHOLD` | `80` | Bu risk skorunun üstünde engelleme |
-| `JYM_AUTO_TRAIN` | `true` | Model yoksa ilk açılışta simüle veriyle (arka planda) eğit |
-| `JYM_TRAINING_SEED` | `7` | Eğitim simülasyonu seed'i |
-| `JYM_TRAINING_HOURS` | `24` | Eğitim günü başına simüle saat |
-| `JYM_TRAINING_USERS` | `40` | Simüle kullanıcı sayısı |
+| `GW_WINDOW_SECONDS` | `300` | Davranışsal özellikler için kayan pencere |
+| `GW_ALERT_THRESHOLD` | `50` | Bu risk skorunun (0–100) üstünde uyarı |
+| `GW_BLOCK_THRESHOLD` | `80` | Bu risk skorunun üstünde engelleme |
+| `GW_AUTO_TRAIN` | `true` | Model yoksa ilk açılışta simüle veriyle (arka planda) eğit |
+| `GW_TRAINING_SEED` | `7` | Eğitim simülasyonu seed'i |
+| `GW_TRAINING_HOURS` | `24` | Eğitim günü başına simüle saat |
+| `GW_TRAINING_USERS` | `40` | Simüle kullanıcı sayısı |
 | **Yanıt** | | |
-| `JYM_BAN_TTL_SECONDS` | `3600` | Geçici yasak süresi; `0` = kaldırılana kadar kalıcı |
-| `JYM_REVOKE_KEYS_ON_BLOCK` | `true` | Ele geçirme göstergesi olan bloklarda API anahtarını iptal et |
-| `JYM_LOCK_BUCKET_ON_DESTRUCTIVE_ATTACK` | `true` | Fidye yazılımı / toplu silmede kovayı salt okunur kilitle |
-| `JYM_WEBHOOK_URL` | — | Uyarıları JSON olarak POST et (Slack/Teams köprüsü, SIEM) |
+| `GW_BAN_TTL_SECONDS` | `3600` | Geçici yasak süresi; `0` = kaldırılana kadar kalıcı |
+| `GW_REVOKE_KEYS_ON_BLOCK` | `true` | Ele geçirme göstergesi olan bloklarda API anahtarını iptal et |
+| `GW_LOCK_BUCKET_ON_DESTRUCTIVE_ATTACK` | `true` | Fidye yazılımı / toplu silmede kovayı salt okunur kilitle |
+| `GW_WEBHOOK_URL` | — | Uyarıları JSON olarak POST et (Slack/Teams köprüsü, SIEM) |
 
 ## Proje yapısı
 
 ```text
-JyuneslyMer/
-├── src/jyuneslymer/
+GridWarden/
+├── src/gridwarden/
 │   ├── models.py            # ortak veri modelleri (sözleşme)
-│   ├── config.py            # JYM_* ayarları
+│   ├── config.py            # GW_* ayarları
 │   ├── features.py          # davranışsal özellik çıkarıcı (30 özellik)
 │   ├── crypto.py            # AES-256-GCM zarf şifreleme
 │   ├── persistence.py       # SQLite: anahtarlar, olaylar, uyarılar, yasaklar, kilitler
-│   ├── cli.py               # jyuneslymer komutu
+│   ├── cli.py               # gridwarden komutu
 │   ├── storage/             # base.py, local.py, s3.py
 │   ├── detection/           # rules.py, anomaly.py, classifier.py, engine.py, training.py
 │   ├── response/            # responder.py, notifier.py
@@ -294,15 +310,15 @@ JyuneslyMer/
 
 ## Model metrikleri
 
-Metrikler `jyuneslymer train` ile üretilir: modeller 3 simüle günde eğitilir, ardından **farklı seed'lerle
+Metrikler `gridwarden train` ile üretilir: modeller 3 simüle günde eğitilir, ardından **farklı seed'lerle
 üretilmiş 4 bağımsız günde** (farklı kullanıcılar, IP'ler, nesneler ve saldırı oturumları) tam hibrit motor
 (kurallar + ML + füzyon) üzerinden değerlendirilir. Rapor `data/models/report.json` dosyasına yazılır ve
-`jyuneslymer evaluate` ya da `GET /admin/model` ile görüntülenir.
+`gridwarden evaluate` ya da `GET /admin/model` ile görüntülenir.
 
 > **Referans çalıştırma** — 2026-12-17, varsayılan ayarlar, scikit-learn 1.10.0, Python 3.13,
 > özellik sürümü 3. Değerlendirme: 125 079 olay (103 510 benign), saldırı türü başına 20 oturum
 > ("önce bir istek at, sonra bekle" sızdırma ve okumalarla seyreltilmiş toplu silme varyantları dahil).
-> Kod geliştikçe sayılar değişebilir; kendi ortamınızda `jyuneslymer train` çalıştırarak güncelleyin.
+> Kod geliştikçe sayılar değişebilir; kendi ortamınızda `gridwarden train` çalıştırarak güncelleyin.
 > **Bu sayılar simülatöre göredir; gerçek trafikteki başarımı göstermez.**
 
 Benign (meşru) trafik:
@@ -359,11 +375,11 @@ bildirim süreciyle iletin. Değişiklikler [CHANGELOG.md](CHANGELOG.md) dosyas�
 
 [MIT](LICENSE) © 2026 [xp3riencE](https://github.com/xp3riencE)
 
-JyuneslyMer, [xp3riencE](https://github.com/xp3riencE) tarafından geliştirilmiştir. Projeyi beğendiyseniz ⭐ vermeyi unutmayın!
+GridWarden, [xp3riencE](https://github.com/xp3riencE) tarafından geliştirilmiştir. Projeyi beğendiyseniz ⭐ vermeyi unutmayın!
 
 ## Sorumluluk reddi
 
-JyuneslyMer, bir üniversite açık kaynak projesi olarak **araştırma ve eğitim amacıyla** geliştirilmiştir.
+GridWarden, bir üniversite açık kaynak projesi olarak **araştırma ve eğitim amacıyla** geliştirilmiştir.
 Tespit modelleri sentetik verilerle eğitilmiştir ve gerçek dünyadaki saldırıların tamamını yakalayacağı
 garanti edilmez; yanlış pozitifler meşru kullanıcıları engelleyebilir. Üretim ortamında kullanmadan önce kodu
 ve yapılandırmayı bağımsız olarak inceleyin, kendi verilerinizle doğrulayın ve mevcut güvenlik

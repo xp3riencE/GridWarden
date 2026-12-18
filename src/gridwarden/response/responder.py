@@ -1,10 +1,10 @@
 """Automated incident response.
 
-The :class:`Responder` turns a :class:`~jyuneslymer.models.Detection` into concrete
+The :class:`Responder` turns a :class:`~gridwarden.models.Detection` into concrete
 actions. Policy:
 
 * ``ALLOW``  - nothing happens; ``respond`` returns ``None``.
-* ``ALERT``  - the request is allowed but an :class:`~jyuneslymer.models.Alert` with no
+* ``ALERT``  - the request is allowed but an :class:`~gridwarden.models.Alert` with no
   actions is stored and sent to the notifier.
 * ``BLOCK``  - the request is refused by the gateway and the responder contains the threat:
 
@@ -48,8 +48,8 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from jyuneslymer.config import Settings
-from jyuneslymer.models import (
+from gridwarden.config import Settings
+from gridwarden.models import (
     AccessEvent,
     Action,
     Alert,
@@ -62,8 +62,8 @@ from jyuneslymer.models import (
     severity_for_score,
     utcnow,
 )
-from jyuneslymer.persistence import Database
-from jyuneslymer.response.notifier import Notifier, NullNotifier, WebhookNotifier
+from gridwarden.persistence import Database
+from gridwarden.response.notifier import Notifier, NullNotifier, WebhookNotifier
 
 logger = logging.getLogger(__name__)
 

@@ -1,6 +1,6 @@
 # Mimari (Architecture)
 
-JyuneslyMer, S3 uyumlu nesne depolamanın **önüne** yerleşen bir güvenlik ağ geçididir (security gateway).
+GridWarden, S3 uyumlu nesne depolamanın **önüne** yerleşen bir güvenlik ağ geçididir (security gateway).
 İstemciler depolamaya doğrudan değil ağ geçidi üzerinden erişir. Ağ geçidi her isteği:
 
 1. kimlik doğrular ve yetkilendirir,
@@ -20,7 +20,7 @@ flowchart LR
     C[İstemci / Uygulama<br/>API anahtarı] -->|HTTPS| RP[Ters vekil<br/>TLS, X-Forwarded-For]
     RP --> GW
 
-    subgraph GW[JyuneslyMer ağ geçidi - FastAPI]
+    subgraph GW[GridWarden ağ geçidi - FastAPI]
         direction TB
         A[Kimlik doğrulama<br/>yasak & izin kontrolü] --> E[AccessEvent]
         E --> FX[FeatureExtractor<br/>kayan pencereler]
@@ -46,7 +46,7 @@ flowchart LR
 | Modül | Sorumluluk |
 | ----- | ---------- |
 | `models.py` | Ortak veri modelleri (sözleşme): `AccessEvent`, `Action`, `AttackType`, `Verdict`, `Severity`, `RuleHit`, `Detection`, `Alert`, `Ban`, `ApiKey`. |
-| `config.py` | `JYM_` önekli ortam değişkenlerinden `Settings` (pydantic-settings). |
+| `config.py` | `GW_` önekli ortam değişkenlerinden `Settings` (pydantic-settings). |
 | `features.py` | Durumlu, thread-safe `FeatureExtractor`: olay → 30 özellikli vektör. Eğitim ve servis aynı kodu kullanır. |
 | `crypto.py` | `EnvelopeCipher` (nesne başına rastgele DEK, ana anahtarla sarılmış), anahtar üretme/yükleme, Shannon entropisi. |
 | `storage/` | `StorageBackend` soyut sınıfı, `LocalStorage` (dosya sistemi), `S3Storage` (boto3, tembel import), `create_storage(settings)`. Arka uçlar yalnızca şifreli veri görür. |
@@ -59,7 +59,7 @@ flowchart LR
 | `response/` | `Responder` (yanıt politikası), `WebhookNotifier` (arka plan iş parçacığı, sınırlı kuyruk), `NullNotifier`. |
 | `simulator/` | Sentetik etiketli trafik (`generate_dataset`), saldırı senaryoları (`ATTACK_SCENARIOS`), canlı demo (`run_live_demo`). |
 | `api/` | FastAPI uygulaması: `/v1` istemci API'si, `/admin` yönetici API'si, `/healthz`, pano, güvenlik başlıkları, hata işleme. |
-| `cli.py` | `jyuneslymer` komutları: `serve`, `train`, `evaluate`, `keygen`, `create-key`, `simulate`, `demo`. |
+| `cli.py` | `gridwarden` komutları: `serve`, `train`, `evaluate`, `keygen`, `create-key`, `simulate`, `demo`. |
 
 ## Bir isteğin yaşam döngüsü
 
@@ -75,7 +75,7 @@ sequenceDiagram
     participant DB as SQLite
     participant S as Depolama (S3/MinIO)
 
-    C->>G: PUT + Authorization: Bearer jym_...
+    C->>G: PUT + Authorization: Bearer gw_...
     G->>DB: IP yasaklı mı?
     G->>DB: Anahtarı doğrula (sha256, sabit zamanlı)
     alt anahtar geçersiz
@@ -119,7 +119,7 @@ AES-256-GCM ile şifreler ve DEK'i ana anahtarla (master key) yine AES-256-GCM i
 
 ```text
 offset  boyut  alan
-0       4      magic "JYM\0"
+0       4      magic "GWD\0"  (v0.1.0 blobları: "JYM\0", hâlâ çözülür)
 4       1      sürüm (1)
 5       1      algoritma (1 = AES-256-GCM zarf)
 6       12     wrap_nonce
@@ -136,14 +136,14 @@ meta verisi okumada yok sayılır ve nesne yeniden yazılınca kaybolur): depola
 içerikli nesneleri eşleyebilirdi. Boyutlar doğrulanmış zarf uzunluğundan türetilir
 (`düz metin = len(blob) − 94`), doğrulanmamış meta veriden değil. AAD sürüm taşımadığından depolamaya yazabilen
 biri aynı nesnenin eski bir blobunu geri yükleyebilir; bu tespit edilmez (bkz. DETECTION.md, Sınırlamalar).
-Ana anahtar `JYM_MASTER_KEY` ile verilir
+Ana anahtar `GW_MASTER_KEY` ile verilir
 veya ilk açılışta `<data_dir>/master.key` (mod 0600) olarak üretilir.
 
 ## Kalıcılık ve durum
 
 | Durum | Nerede | Yeniden başlatmada |
 | ----- | ------ | ------------------ |
-| API anahtarları (SHA-256), olaylar, uyarılar, yasaklar, kova kilitleri | SQLite (`<data_dir>/jyuneslymer.db`, WAL) | Korunur |
+| API anahtarları (SHA-256), olaylar, uyarılar, yasaklar, kova kilitleri | SQLite (`<data_dir>/gridwarden.db`, WAL) | Korunur |
 | Modeller + `manifest.json` + `report.json` | `<data_dir>/models` | Korunur (hash doğrulamalı) |
 | Ana anahtar, yönetici token'ı (ortamdan verilmediyse) | `<data_dir>/master.key`, `admin.token` (0600) | Korunur |
 | Kayan pencereler, konum geçmişi, şüphe sayaçları | Bellek | **Sıfırlanır** |
@@ -151,9 +151,9 @@ veya ilk açılışta `<data_dir>/master.key` (mod 0600) olarak üretilir.
 
 ## Başlangıç sırası
 
-1. `jyuneslymer serve`: `JYM_ADMIN_TOKEN` yoksa üretir/okur, uvicorn'u fabrika moduyla başlatır.
+1. `gridwarden serve`: `GW_ADMIN_TOKEN` yoksa üretir/okur, uvicorn'u fabrika moduyla başlatır.
 2. `create_app()` lifespan: veri dizini (0700), ana anahtar, depolama, veritabanı, motor, responder.
-3. Modeller yüklenir; yoksa ve `JYM_AUTO_TRAIN=true` ise **arka planda** eğitilir. Bu sırada ağ geçidi
+3. Modeller yüklenir; yoksa ve `GW_AUTO_TRAIN=true` ise **arka planda** eğitilir. Bu sırada ağ geçidi
    kurallarla korumaya devam eder (`/healthz` → `models_ready: false`).
 
 ## Pano (dashboard)

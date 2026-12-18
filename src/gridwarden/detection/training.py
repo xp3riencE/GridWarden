@@ -1,7 +1,7 @@
 """Train the detection models on simulated traffic and evaluate the full engine.
 
 ``train_models`` is what ``DetectionEngine.bootstrap`` runs on first start (and what
-``jyuneslymer train`` runs on demand):
+``gridwarden train`` runs on demand):
 
 1. **Training data** - ``rounds`` independent simulated days (``settings.training_seed``,
    ``training_hours``, ``training_users``) with labelled attack sessions injected.
@@ -46,7 +46,12 @@ from ..config import Settings
 from ..features import FEATURE_VERSION, build_matrix, to_vector
 from ..models import AccessEvent, AttackType, Verdict
 from ..simulator import ATTACK_SCENARIOS, generate_dataset
-from ..simulator.traffic import _attack_start, default_attacks_per_type, simulate_normal
+from ..simulator.traffic import (
+    RNG_NAMESPACE,
+    _attack_start,
+    default_attacks_per_type,
+    simulate_normal,
+)
 from .anomaly import AnomalyDetector
 from .classifier import AttackClassifier
 from .engine import DetectionEngine, read_manifest, save_bundle, write_manifest
@@ -97,7 +102,7 @@ def generate_sessions(
         for attack, scenario in ATTACK_SCENARIOS.items():
             for i in range(attacks_per_type):
                 # Deterministic simulation RNG (same seeding as generate_dataset), not crypto.
-                arng = random.Random(f"jym:{seed}:attack:{attack.value}:{i}")  # noqa: S311
+                arng = random.Random(f"{RNG_NAMESPACE}:{seed}:attack:{attack.value}:{i}")  # noqa: S311
                 events = scenario(arng, _attack_start(arng, attack, ctx), ctx)
                 sid = f"{seed}:{attack.value}:{i}"
                 for ev in events:

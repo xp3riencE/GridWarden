@@ -11,23 +11,23 @@ from typing import Any
 
 import pytest
 
-from jyuneslymer import cli
-from jyuneslymer.crypto import decode_master_key
-from jyuneslymer.models import AccessEvent, AttackType
-from jyuneslymer.persistence import Database
+from gridwarden import cli
+from gridwarden.crypto import decode_master_key
+from gridwarden.models import AccessEvent, AttackType
+from gridwarden.persistence import Database
 
 
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Isolated JYM_* environment with a temporary data dir and no admin token."""
+    """Isolated GW_* environment with a temporary data dir and no admin token."""
     for name in list(os.environ):
-        if name.startswith("JYM_"):
+        if name.startswith("GW_"):
             monkeypatch.delenv(name)
     data_dir = tmp_path / "data"
-    monkeypatch.setenv("JYM_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("GW_DATA_DIR", str(data_dir))
     # setenv first so monkeypatch restores the variable even if a command sets it.
-    monkeypatch.setenv("JYM_ADMIN_TOKEN", "placeholder")
-    monkeypatch.delenv("JYM_ADMIN_TOKEN")
+    monkeypatch.setenv("GW_ADMIN_TOKEN", "placeholder")
+    monkeypatch.delenv("GW_ADMIN_TOKEN")
     monkeypatch.chdir(tmp_path)  # no stray .env file
     return data_dir
 
@@ -47,13 +47,28 @@ def test_create_key(env: Path, capsys: pytest.CaptureFixture[str]) -> None:
     )
     out = capsys.readouterr().out
     api_key = out.strip().splitlines()[-1]
-    assert api_key.startswith("jym_")
-    with Database(env / "jyuneslymer.db") as db:
+    assert api_key.startswith("gw_")
+    with Database(env / "gridwarden.db") as db:
         record = db.verify_api_key(api_key)
         assert record is not None
         assert record.name == "backup"
         assert record.allowed_buckets == ["finance", "hr-docs"]
     assert "finance, hr-docs" in out
+
+
+def test_create_key_migrates_legacy_database(
+    env: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.mkdir(mode=0o700)
+    with Database(env / "jyuneslymer.db") as db:  # left behind by v0.1.0
+        _, old_key = db.create_api_key("old")
+    assert cli.main(["create-key", "--name", "new"]) == 0
+    new_key = capsys.readouterr().out.strip().splitlines()[-1]
+    assert not (env / "jyuneslymer.db").exists()
+    with Database(env / "gridwarden.db") as db:
+        assert {k.name for k in db.list_api_keys()} == {"old", "new"}
+        assert db.verify_api_key(new_key) is not None
+        assert db.verify_api_key("jym_" + old_key.removeprefix("gw_")) is not None
 
 
 def test_create_key_rejects_invalid_bucket(env: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -115,7 +130,7 @@ def _fake_report() -> dict[str, Any]:
 def test_train_prints_metrics_table(
     env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from jyuneslymer import detection
+    from gridwarden import detection
 
     seen: dict[str, Any] = {}
 
@@ -143,7 +158,7 @@ def test_train_prints_metrics_table(
 
 def test_evaluate(env: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["evaluate"]) == 1
-    assert "jyuneslymer train" in capsys.readouterr().err
+    assert "gridwarden train" in capsys.readouterr().err
     model_dir = env / "models"
     model_dir.mkdir(parents=True)
     (model_dir / "report.json").write_text(json.dumps(_fake_report()))
@@ -166,20 +181,20 @@ def test_serve_generates_admin_token(
     token = token_file.read_text().strip()
     assert len(token) >= 32
     assert token_file.stat().st_mode & 0o777 == 0o600
-    assert os.environ["JYM_ADMIN_TOKEN"] == token
+    assert os.environ["GW_ADMIN_TOKEN"] == token
     out = capsys.readouterr().out
     assert token not in out
     assert str(token_file) in out
     (call,) = calls
-    assert call["app"] == "jyuneslymer.api.app:create_app"
+    assert call["app"] == "gridwarden.api.app:create_app"
     assert call["factory"] is True
     assert call["host"] == "127.0.0.1" and call["port"] == 9999
     assert call["proxy_headers"] is False
 
     # A second start reuses the stored token.
-    monkeypatch.delenv("JYM_ADMIN_TOKEN")
+    monkeypatch.delenv("GW_ADMIN_TOKEN")
     assert cli.main(["serve"]) == 0
-    assert os.environ["JYM_ADMIN_TOKEN"] == token
+    assert os.environ["GW_ADMIN_TOKEN"] == token
 
 
 def test_serve_never_prints_env_token(
@@ -188,7 +203,7 @@ def test_serve_never_prints_env_token(
     import uvicorn
 
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
-    monkeypatch.setenv("JYM_ADMIN_TOKEN", "env-provided-secret-token-123")
+    monkeypatch.setenv("GW_ADMIN_TOKEN", "env-provided-secret-token-123")
     assert cli.main(["serve"]) == 0
     out = capsys.readouterr().out
     assert "env-provided-secret-token-123" not in out
@@ -211,7 +226,7 @@ def test_admin_token_file_safety(tmp_path: Path) -> None:
 def test_demo_prints_results(
     env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from jyuneslymer import simulator
+    from gridwarden import simulator
 
     captured: dict[str, Any] = {}
 
@@ -286,7 +301,7 @@ def test_no_command_shows_usage(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_python_dash_m_entry_point(tmp_path: Path) -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "jyuneslymer", "keygen"],
+        [sys.executable, "-m", "gridwarden", "keygen"],
         capture_output=True,
         text=True,
         timeout=60,
@@ -305,7 +320,7 @@ def test_python_dash_m_entry_point(tmp_path: Path) -> None:
 def test_log_level_controls_the_gateway_loggers(
     env: Path, monkeypatch: pytest.MonkeyPatch, value: str, root: str, uvicorn_level: str
 ) -> None:
-    # Regression: JYM_LOG_LEVEL only reached uvicorn; the gateway's own loggers stayed INFO
+    # Regression: GW_LOG_LEVEL only reached uvicorn; the gateway's own loggers stayed INFO
     # and "WARN" (valid for logging) crashed uvicorn at startup.
     import logging
 
@@ -313,7 +328,7 @@ def test_log_level_controls_the_gateway_loggers(
 
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.append(kw))
-    monkeypatch.setenv("JYM_LOG_LEVEL", value)
+    monkeypatch.setenv("GW_LOG_LEVEL", value)
     seen: dict[str, int] = {}
     monkeypatch.setattr(logging, "basicConfig", lambda **kw: seen.update(level=kw["level"]))
     assert cli.main(["serve"]) == 0

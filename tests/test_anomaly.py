@@ -8,11 +8,11 @@ import joblib
 import numpy as np
 import pytest
 
-from jyuneslymer.detection.anomaly import AnomalyDetector, QuantileCalibrator, model_input
-from jyuneslymer.features import FEATURE_NAMES, build_matrix
-from jyuneslymer.models import AttackType
-from jyuneslymer.simulator import generate_dataset
-from jyuneslymer.simulator.traffic import simulate_normal
+from gridwarden.detection.anomaly import AnomalyDetector, QuantileCalibrator, model_input
+from gridwarden.features import FEATURE_NAMES, build_matrix
+from gridwarden.models import AttackType
+from gridwarden.simulator import generate_dataset
+from gridwarden.simulator.traffic import simulate_normal
 
 
 def benign_matrix(seed: int, hours: float = 10.0, users: int = 30) -> np.ndarray:
